@@ -30,7 +30,7 @@ from digest.domain.editorial.synthesis import (
     validate_response,
 )
 from digest.llm import openai_request_body
-from digest.translation import _invariants, protected_content_equal
+from digest.translation import protected_content_equal
 
 # Hand-reviewed source-specific paired witness for the proposed v2 contract.
 # Synthetic excerpts are illustrative contract data, not news or a live model result.
@@ -377,11 +377,17 @@ def test_whole_request_including_schema_is_bounded_without_dropping_evidence(
         validate_request_bounds(body["messages"], body)
 
 
-def test_pure_protected_helper_keeps_exact_translation_multisets() -> None:
+def test_pure_protected_helper_keeps_translation_multisets() -> None:
     original = '20ms "preview" https://example.com/a 20ms'
-    for translated in (original, '20 мс 20 мс "preview" https://example.com/a',
-                       '20 мс "preview" https://example.com/a', '20 мс 20 мс "GA" https://example.com/a'):
-        assert protected_content_equal(original, translated) == (_invariants(original) == _invariants(translated))
+    for translated, expected in (
+        (original, True),
+        ('20 мс 20 мс "preview" https://example.com/a', True),
+        ('20 мс 20 мс «preview» https://example.com/a', True),
+        ('20 мс "preview" https://example.com/a', False),
+        ('20 мс 20 мс "GA" https://example.com/a', False),
+        ('20 мс 20 мс "preview" https://example.com/b', False),
+    ):
+        assert protected_content_equal(original, translated) is expected
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
