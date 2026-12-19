@@ -140,6 +140,18 @@ Only the closed code is retained, never response excerpts or exception text.
 These reasons identify structural rejection, not semantic fidelity or the cause
 of earlier failures.
 
+### Untranslated card bodies (#301)
+
+The parser adds the closed reason `untranslated` for a card body, meaning an
+`article:` summary or the optional `closing.summary`, whose text equals the
+canonical text after trimming whitespace or, for target language `ru`, contains no
+Cyrillic letter. Other presentation fields keep their existing checks. The rule
+applies to fresh responses and to saved translations on reuse, so a saved echo
+becomes the existing invalid-cache fallback; saved records are never rewritten and
+no request is repeated. Prompt and request bindings are unchanged. No engine code
+reads `validation_reason`, so the new code changes no behavior beyond fallback. This
+detects untranslated output only; it does not establish faithful translation.
+
 
 ### Optional protected-content attribution (#55)
 
