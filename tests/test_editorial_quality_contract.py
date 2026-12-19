@@ -133,9 +133,9 @@ def test_measurement_contract_and_numeric_validator_limits_are_explicit() -> Non
     # The observed class of semantic error still passes digit equality: this is not a truth checker.
     original = {"card": "Store reports sub‑2\u202fms read latency."}
     erroneous = {"translations": [{"id": "card", "text": "Субмиллисекундная задержка чтения менее 2 мс."}]}
-    assert _parse(json.dumps(erroneous), original)["card"] == erroneous["translations"][0]["text"]
+    assert _parse(json.dumps(erroneous), original, "ru")["card"] == erroneous["translations"][0]["text"]
     # A short literal measurement quotation is already protected against alteration or qualifier loss.
     protected = {"card": 'Store reports "sub-2ms p99" read latency.'}
     changed = {"translations": [{"id": "card", "text": 'Задержка чтения "sub-2ms".'}]}
     with pytest.raises(ValueError, match="protected"):
-        _parse(json.dumps(changed), protected)
+        _parse(json.dumps(changed), protected, "ru")
