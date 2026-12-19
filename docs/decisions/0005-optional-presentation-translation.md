@@ -38,8 +38,11 @@ identities and must remain unchanged.
 
 ## What validation does and does not establish
 
-Require complete field-ID coverage, unchanged URLs/numeric literals and recognized
-literal quotation/code spans, and a provider-reported normal completion. These are
+Require complete field-ID coverage, unchanged URLs, unchanged numeric values and
+recognized literal quotation/code spans with unchanged words, and a provider-reported
+normal completion. Target-locale typography is not a change: digit-group spaces, a
+space before a percent sign, a decimal comma and localized quotation delimiters keep
+the same value or wording. Adding or removing a quotation is still a change. These are
 structural checks. They do not prove preservation of every actor, condition, negation
 or qualification. The output identifies machine translation and its unverified
 semantic fidelity. Translation must never upgrade the verification status of a draft.
@@ -456,7 +459,8 @@ a live request, release, runtime change or #55 closure from offline tests.
 
 ## Draft source-authoritative external editorial path (#55)
 
-**Status: local integration candidate for review; not adopted or deployed.**
+**Status: implemented engine capability. Runtime adoption, observed delivery and
+ordinary-runtime quality/cost acceptance require separate evidence.**
 
 ### Problem and chosen boundary
 
