@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Accept target-locale typography in presentation translation checks. Digit-group
+  spaces, a space before a percent sign, the decimal comma and localized quotation
+  delimiters no longer reject the whole translated batch; changed digits, URLs and
+  quoted words, and added or removed quotations, still do. Seven of the eight retained
+  contract rejections since October were of this kind.
 - Add explicit native-only delivered research continuation for the existing narrative,
   research-plan, grounded-ranking and configured presentation contracts. Bind native
   phase intent/results and acquired snapshots; preserve cumulative source budgets,

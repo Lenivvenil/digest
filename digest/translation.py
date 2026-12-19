@@ -96,13 +96,45 @@ def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def _invariants(text: str) -> tuple[Counter[str], Counter[str], Counter[str]]:
-    return Counter(_URL.findall(text)), Counter(_NUMBER.findall(text)), Counter(_QUOTE.findall(text))
+# Locale typography that a faithful translation may legitimately change: digit-group
+# spaces ("39 500"), a space before a percent sign ("12 %"), the decimal comma, and the
+# quotation delimiters themselves. Digits, URLs and quoted words must still match.
+_GROUP_SPACE = re.compile(r"(?<=\d)[ \u00a0\u202f\u2009](?=\d{3}(?!\d))")
+_PERCENT_SPACE = re.compile(r"(?<=\d)[ \u00a0\u202f\u2009]%")
+_THOUSANDS_COMMA = re.compile(r",(?=\d{3}(?!\d))")
+
+
+def _number_key(literal: str) -> str:
+    return _THOUSANDS_COMMA.sub("", literal).replace(",", ".")
+
+
+def _quote_body(literal: str) -> str:
+    return literal[1:-1]
+
+
+def _protected_changes(original: str, translated: str) -> tuple[_ProtectedClass, ...]:
+    """Classes whose protected content differs beyond locale typography.
+
+    Every URL, numeric value and quotation must survive unchanged. A quotation may
+    change its delimiters but not its words, and no quotation may be added or removed.
+    """
+    def numbers(text: str) -> Counter[str]:
+        text = _PERCENT_SPACE.sub("%", _GROUP_SPACE.sub("", text))
+        return Counter(_number_key(item) for item in _NUMBER.findall(text))
+
+    old_quotes = Counter(_quote_body(item) for item in _QUOTE.findall(original))
+    new_quotes = Counter(_quote_body(item) for item in _QUOTE.findall(translated))
+    checks: dict[_ProtectedClass, bool] = {
+        "url": Counter(_URL.findall(original)) == Counter(_URL.findall(translated)),
+        "numeric_literal": numbers(original) == numbers(translated),
+        "quotation": old_quotes == new_quotes,
+    }
+    return tuple(name for name in _PROTECTED_CLASSES if not checks[name])
 
 
 def protected_content_equal(original: str, translated: str) -> bool:
-    """Reuse the exact existing URL, numeric-literal and quotation multisets."""
-    return _invariants(original) == _invariants(translated)
+    """Protected URLs, numeric values and original quotations survive translation."""
+    return not _protected_changes(original, translated)
 
 
 _ValidationReason = Literal[
@@ -144,8 +176,7 @@ def _parse(text: str, originals: dict[str, str]) -> dict[str, str]:
         if (not isinstance(identity, str) or identity not in originals or identity in result
                 or not isinstance(translated, str) or not translated.strip()):
             raise _TranslationValidationError("identity_or_text", "Invalid translation identity or text.")
-        before, after = _invariants(originals[identity]), _invariants(translated)
-        changed = tuple(name for name, old, new in zip(_PROTECTED_CLASSES, before, after, strict=True) if old != new)
+        changed = _protected_changes(originals[identity], translated)
         if changed:
             raise _TranslationValidationError(
                 "protected_content", "Translation changed a protected URL, numeric literal or quotation.",

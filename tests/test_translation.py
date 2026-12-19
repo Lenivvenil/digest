@@ -183,7 +183,7 @@ def test_structural_contract_rejects_changed_numbers_urls_quotes_and_missing_ids
     ("20ms", "30ms", False),
     ("1.5ms", "1.9ms", False),
     ("100MB/s", "200MB/s", False),
-    ("1.5ms", "1,5 мс", False),  # Literal spelling, not numeric equivalence.
+    ("1.5ms", "1,5 мс", True),  # Target-locale decimal comma keeps the same value.
     ("+20ms", "20ms", False),
     ("-20ms", "20ms", False),
     ("20%load", "20load", False),
@@ -1990,3 +1990,34 @@ async def test_static_reader_notice_localizes_and_deduplicates_without_changing_
     assert result.chosen.review.model not in shown and "Model view" not in shown
     assert "независимое сравнение" not in shown.lower() and "контрсигналов" not in shown
     assert asdict(result.report) == before and canonical.startswith("Model view")
+
+
+@pytest.mark.parametrize(("original", "translated"), [
+    # Quotation delimiters localized, quoted words unchanged.
+    ("A new “AI‑native” language.", "Новый «AI‑native» язык."),
+    ('The "Genie" system.', "Система «Genie»."),
+    # Digit grouping, decimal comma and percent spacing follow target-locale typography.
+    ("Cleanup of 39,500 tonnes.", "Уборка 39 500 тонн."),
+    ("Fees over 2,000 rupees (around $21).", "Комиссия свыше 2\u00a0000 рупий (около $21)."),
+    ("Moved 99.99999% of repositories.", "Перенесено 99,99999 % репозиториев."),
+    ("Requests fell from 2,500 to 24.", "Запросы сократились с 2\u202f500 до 24."),
+])
+def test_locale_typography_preserves_protected_content(original: str, translated: str) -> None:
+    from digest.translation import protected_content_equal
+
+    assert protected_content_equal(original, translated)
+
+
+@pytest.mark.parametrize(("original", "translated"), [
+    ("A new “AI‑native” language.", "Новый «ИИ‑нативный» язык."),
+    ("A new language.", "Новый «нативный» язык."),
+    ("Cleanup of 39,500 tonnes.", "Уборка 39 000 тонн."),
+    ("Cleanup of 39,500 tonnes.", "Уборка 3 950 тонн."),
+    ("Moved 99.99999% of repositories.", "Перенесено 99,9999 % репозиториев."),
+    ("Requests fell from 2,500 to 24.", "Запросы сократились до 24."),
+    ("See https://example.com/a for 12 cases.", "См. https://example.com/b, 12 случаев."),
+])
+def test_changed_protected_content_still_rejected(original: str, translated: str) -> None:
+    from digest.translation import protected_content_equal
+
+    assert not protected_content_equal(original, translated)
