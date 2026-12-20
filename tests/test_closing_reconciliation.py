@@ -33,6 +33,7 @@ from digest.translation import translate_publication_with_closing
 from tests.test_closing import NOW, population, response
 from tests.test_config import MINIMAL_CONFIG, _write_config
 from tests.test_translation import config as translation_config
+from tests.test_translation import russian
 
 
 def six_articles() -> tuple[Config, dict[str, list[Article]]]:
@@ -286,7 +287,7 @@ async def test_explicit_six_details_yield_five_main_and_same_response_closing_in
     async def translate(role: Any, messages: list[dict[str, str]], *args: Any, **kwargs: Any) -> tuple[str, dict]:
         fields = json.loads(messages[1]["content"])["fields"]
         return json.dumps(
-            {"translations": [{"id": item["id"], "text": "Перевод: " + item["text"]} for item in fields]}
+            {"translations": [{"id": item["id"], "text": russian(item["text"])} for item in fields]}
         ), {"finish_reason": "stop"}
 
     translation = AsyncMock(side_effect=translate)

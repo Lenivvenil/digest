@@ -4,9 +4,9 @@
 
 ### Changed
 - Reject untranslated card bodies in presentation translation. A card body (article
-  summary or optional closer) that echoes the canonical English text, or contains no
-  letter of the target script, now fails the existing structural contract with the
-  closed `untranslated` validation reason, so the edition takes the marked canonical
+  summary or optional closer) that echoes the canonical English text, or is mostly
+  English prose once URLs and quotations are set aside, now fails the existing
+  structural contract with the closed `untranslated` validation reason, so the edition takes the marked canonical
   fallback instead of presenting English as a successful translation. Saved
   translations are revalidated on reuse. Retry after extraction failure is separate
   remaining work. Refs #301.

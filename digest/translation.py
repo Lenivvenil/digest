@@ -51,8 +51,15 @@ SYSTEM = (
 _URL = re.compile(r"https?://[^\s<>]+")
 _NUMBER = re.compile(r"(?<!\w)[+-]?\d+(?:[.,:/-]\d+)*%?")
 _QUOTE = re.compile(r'"[^"\n]+"|“[^”\n]+”|«[^»\n]+»|`[^`\n]+`')
-# A translated card body must be written in the target language's script.
-_TARGET_SCRIPT = {"ru": re.compile(r"[А-Яа-яЁё]")}
+# A translated card body must be mostly prose in the target language's script. Preserved
+# URLs, bare domains or file paths and quotations are not prose. Capitalized Latin words are
+# usually names or acronyms that a faithful translation keeps, while lowercase Latin words
+# are a sign of untranslated prose. These patterns only count words; they never change text.
+_TARGET_WORD = {"ru": re.compile(r"[А-Яа-яЁё]+(?:[-'][А-Яа-яЁё]+)*")}
+_LOWERCASE_LATIN_WORD = re.compile(r"(?<![\w-])[a-z]+(?:[-'][A-Za-z]+)*(?![\w-])")
+_TITLE_LATIN_WORD = re.compile(r"(?<![\w-])[A-Z][a-z]+(?:[-'][A-Za-z]+)*(?![\w-])")
+_BARE_DOMAIN_OR_PATH = re.compile(r"(?<![\w@])[\w-]+(?:\.[\w-]+)+(?:/\S*)?")
+_SINGLE_QUOTE = re.compile(r"‘[^’\n]+’|(?<!\w)'[^'\n]+'(?!\w)")
 MAX_CACHE_BYTES = 2 * 1024 * 1024
 
 
@@ -172,9 +179,23 @@ def _is_card_body(identity: str) -> bool:
 
 
 def _untranslated(original: str, translated: str, target_language: str) -> bool:
-    """A card body that echoes the canonical text or lacks the target script is not a translation."""
-    script = _TARGET_SCRIPT.get(target_language)
-    return translated.strip() == original.strip() or (script is not None and script.search(translated) is None)
+    """A card body that echoes the canonical text or is mostly not target-language prose.
+
+    Rejects when Latin prose words outnumber target-script words more than twice. Title-case
+    Latin words count only when the body has at most two target-script words, so ordinary
+    names stay allowed while a title-case English sentence with one Cyrillic name does not.
+    """
+    if translated.strip() == original.strip():
+        return True
+    target_word = _TARGET_WORD.get(target_language)
+    if target_word is None:
+        return False
+    prose = _SINGLE_QUOTE.sub(" ", _QUOTE.sub(" ", _BARE_DOMAIN_OR_PATH.sub(" ", _URL.sub(" ", translated))))
+    target_words = len(target_word.findall(prose))
+    latin_words = len(_LOWERCASE_LATIN_WORD.findall(prose))
+    if target_words <= 2:
+        latin_words += len(_TITLE_LATIN_WORD.findall(prose))
+    return target_words == 0 or latin_words > 2 * target_words
 
 
 def _parse(text: str, originals: dict[str, str], target_language: str) -> dict[str, str]:

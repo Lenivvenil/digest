@@ -128,8 +128,8 @@ translation fidelity or broader #55 runtime acceptance.
 ## Optional validation reason (#55)
 
 Failed required translation batches may retain `validation_reason`: one of
-`extraction`, `envelope`, `field_shape`, `identity_or_text`, `protected_content`, or
-`coverage`, owned by the existing parser. It is present only for that parser's
+`extraction`, `envelope`, `field_shape`, `identity_or_text`, `protected_content`,
+`coverage`, or `untranslated` (added for #301, below), owned by the existing parser. It is present only for that parser's
 controlled error during `contract_invalid`; legacy `error="ValueError"` remains.
 The optional field is added after normal record sizing and omitted if it cannot
 fit. Absence means unavailable, including historical records. Old readers ignore
@@ -144,13 +144,24 @@ of earlier failures.
 
 The parser adds the closed reason `untranslated` for a card body, meaning an
 `article:` summary or the optional `closing.summary`, whose text equals the
-canonical text after trimming whitespace or, for target language `ru`, contains no
-Cyrillic letter. Other presentation fields keep their existing checks. The rule
-applies to fresh responses and to saved translations on reuse, so a saved echo
-becomes the existing invalid-cache fallback; saved records are never rewritten and
-no request is repeated. Prompt and request bindings are unchanged. No engine code
-reads `validation_reason`, so the new code changes no behavior beyond fallback. This
-detects untranslated output only; it does not establish faithful translation.
+canonical text after trimming whitespace, or, for target language `ru`, is not
+mostly Russian prose. Words are counted after URLs, bare domains or file paths and
+quotations, including single-quoted spans, are set aside. The body must contain at
+least one Cyrillic word, and lowercase Latin words must not outnumber Cyrillic words
+more than twice. Capitalized Latin words count only when the body has at most two
+Cyrillic words, because names, products and acronyms are kept in a faithful
+translation, while a title-case English sentence with one Cyrillic name is not one.
+Cyrillic inside a preserved quotation does not count as translated prose. Terse
+bodies that are mostly lowercase package lists or inline commands without backticks
+can still be rejected and trigger the whole-edition fallback. Other presentation fields keep their existing
+checks. The rule applies to fresh responses and to saved translations on reuse, so a
+saved untranslated body becomes the existing invalid-cache fallback; saved records
+are never rewritten and no request is repeated. Prompt and request bindings are
+unchanged. No engine code reads `validation_reason`, so the new code changes no
+behavior beyond fallback. The existing whole-edition fallback still applies: one
+rejected body returns every presented field to canonical text. This is a structural
+heuristic that detects untranslated or mostly English output only; it does not
+establish that a body is correct Russian or a faithful translation.
 
 
 ### Optional protected-content attribution (#55)
