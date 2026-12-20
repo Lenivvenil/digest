@@ -569,7 +569,7 @@ async def advance(
                 diagnostic = stages.StageDiagnostic("presentation")
                 response = await execution._judgment("presentation", diagnostic, TRANSLATION_SYSTEM,
                     {"target_language": config.translation.target_language, "fields": fields})
-                translated = _parse(response, fields)
+                translated = _parse(response, fields, config.translation.target_language)
                 presented = replace(result,
                     limitations=[translated[f"limitation:{index}"] for index in range(len(result.limitations))],
                     narratives=[replace(item, claim=translated[f"narrative:{index}"])

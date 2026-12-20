@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import textwrap
 from copy import deepcopy
 from dataclasses import asdict, replace
@@ -33,6 +34,17 @@ def config():
     result.llm.max_retries = 3
     result.translation = TranslationConfig(enabled=True, provider="groq", model="configured-model")
     return result
+
+
+_PROTECTED_SPAN = re.compile(r'(https?://[^\s<>]+|"[^"\n]+"|“[^”\n]+”|«[^»\n]+»|`[^`\n]+`)')
+
+
+def russian(text: str) -> str:
+    """Synthetic target-language prose that keeps URLs, numbers, quotations and capitalized names."""
+    parts = _PROTECTED_SPAN.split(text)
+    return "Перевод: " + "".join(
+        part if index % 2 else re.sub(r"(?<![\w-])[a-z]+(?![\w])", "текст", part) for index, part in enumerate(parts)
+    )
 
 
 def write_config(tmp_path: Path, suffix: str):
@@ -163,15 +175,156 @@ def test_structural_contract_rejects_changed_numbers_urls_quotes_and_missing_ids
         ('Только 21 клиентов; "GA". https://example.com/b', ("url", "numeric_literal", "quotation")),
     ):
         with pytest.raises(ValueError, match="protected") as caught:
-            _parse(json.dumps({"translations": [{"id": "a", "text": bad}]}), originals)
+            _parse(json.dumps({"translations": [{"id": "a", "text": bad}]}), originals, "ru")
         assert caught.value.field_id == "a" and caught.value.changed == changed
     with pytest.raises(ValueError, match="coverage"):
-        _parse('{"translations": []}', originals)
+        _parse('{"translations": []}', originals, "ru")
     # This layer deliberately cannot prove that a qualifier's meaning survived.
     assert (
-        _parse('{"translations":[{"id":"a","text":"Все клиенты."}]}', {"a": "Only participating clients."})["a"]
+        _parse('{"translations":[{"id":"a","text":"Все клиенты."}]}', {"a": "Only participating clients."}, "ru")["a"]
         == "Все клиенты."
     )
+
+
+BODY = "article:" + "a" * 32
+
+
+@pytest.mark.parametrize(("identity", "text"), [
+    (BODY, "Only participating clients."),  # Verbatim English echo.
+    (BODY, "  Only participating clients.\n"),  # Echo with surrounding whitespace.
+    (BODY, "Only some participating clients."),  # Changed, but still not in the target script.
+    (BODY, "The museum reopened in Казань."),  # Mostly English prose with one Cyrillic name.
+    (BODY, "Музей открылся. The museum reopened after a long renovation in Kazan."),  # Half translated.
+    (BODY, "OpenAI Releases New Model In Казань"),  # Title-case English with one Cyrillic name.
+    ("closing.summary", "Only participating clients."),
+])
+def test_card_body_echo_or_mostly_english_prose_is_untranslated(identity: str, text: str) -> None:
+    originals = {identity: "Only participating clients.", "category_digest": "Daily summary."}
+    raw = json.dumps({"translations": [
+        {"id": "category_digest", "text": "Сводка дня."}, {"id": identity, "text": text},
+    ]})
+    with pytest.raises(ValueError, match="target language") as caught:
+        _parse(raw, originals, "ru")
+    assert caught.value.reason == "untranslated" and caught.value.field_id == identity
+
+
+def test_cyrillic_inside_a_preserved_quotation_does_not_make_english_prose_translated() -> None:
+    original = 'The minister said "Всё под контролем" today.'
+    translated = "The minister said «Всё под контролем» today."  # Only the delimiters changed.
+    raw = json.dumps({"translations": [{"id": BODY, "text": translated}]})
+    with pytest.raises(ValueError, match="target language") as caught:
+        _parse(raw, {BODY: original}, "ru")
+    assert caught.value.reason == "untranslated"
+
+
+@pytest.mark.parametrize(("original", "translated"), [
+    ('Cloudflare said "RPKI" now covers 20% of routes. https://example.com/a',
+     'Cloudflare сообщила, что "RPKI" теперь покрывает 20% маршрутов. https://example.com/a'),
+    ('Sam Altman said "we are not for sale" about the offer.',
+     'Сэм Альтман из OpenAI заявил "we are not for sale" о предложении.'),
+    ("Databricks released Lakebase on Postgres.", "Databricks выпустила Lakebase на базе Postgres."),
+])
+def test_russian_card_body_keeps_canonical_names_urls_and_quotes(original: str, translated: str) -> None:
+    raw = json.dumps({"translations": [{"id": BODY, "text": translated}]})
+    assert _parse(raw, {BODY: original}, "ru") == {BODY: translated}
+
+
+@pytest.mark.parametrize("translated", [
+    "Сервис стал serverless и поддерживает open source модели.",
+    "Проект доступен на example.com и github.com/org/repo, обсуждение идет на news.ycombinator.com.",
+    "Библиотеки react-router, vue-router и next-auth получили патчи; обновите lodash, axios, express.",
+    "Функция async def fetch(url) теперь возвращает await response.json() без блокировки event loop.",
+    "Газета назвала это ‘a turning point for the whole industry’ в редакционной статье.",
+    "Маск ответил 'no way, not happening at all' и ушел.",
+    "Вышел pnpm 10.",
+])
+def test_russian_card_body_with_lowercase_terms_domains_and_single_quotes_is_translated(translated: str) -> None:
+    from digest.translation import _untranslated
+
+    assert not _untranslated("Canonical English body.", translated, "ru")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("canonical", "body", "accepted"), [
+    ("The museum reopened in Kazan.", "Музей снова открылся в Казани.", True),
+    ("The museum reopened in Kazan.", "The museum reopened in Казань.", False),
+    ('The minister said "Всё под контролем" today.', "The minister said «Всё под контролем» today.", False),
+    ('Sam Altman said "we are not for sale" about the offer.',
+     'Сэм Альтман из OpenAI заявил "we are not for sale" о предложении.', True),
+])
+async def test_prepared_card_bodies_and_notice_follow_the_body_language_check(
+    tmp_path: Path, canonical: str, body: str, accepted: bool,
+) -> None:
+    cfg, execution = config(), ModelExecution()
+    card = ArticleSummary("Museum", "https://example.com/museum", "Source", "Culture", canonical)
+    sibling = replace(card, title="Library", link="https://example.com/library", summary="The library opened.")
+    texts = {
+        f"article:{article_hash(card.title, card.link)}": body,
+        f"article:{article_hash(sibling.title, sibling.link)}": "Библиотека открылась.",
+    }
+
+    async def answer(_role, messages, _config, **_kwargs):
+        supplied = json.loads(messages[1]["content"])["fields"]
+        translated = [{"id": item["id"], "text": texts.get(item["id"], "Сводка.")} for item in supplied]
+        return json.dumps({"translations": translated}), {"finish_reason": "stop"}
+
+    with patch("digest.translation.complete", side_effect=answer):
+        summary, cards = await translate_primary_presentation(
+            "Daily summary.", [card, sibling], cfg, tmp_path, execution=execution,
+        )
+    if accepted:
+        assert [item.summary.split("\n\n")[0] for item in cards] == [body, "Библиотека открылась."]
+        assert "точность смысла независимо не проверена" in summary
+    else:
+        # Existing whole-edition policy: one rejected body returns every presented field to canonical text.
+        assert [item.summary.split("\n\n")[0] for item in cards] == [card.summary, sibling.summary]
+        assert all("сохранён исходный английский текст" in item for item in (summary, *[c.summary for c in cards]))
+
+
+@pytest.mark.asyncio
+async def test_untranslated_card_body_falls_back_with_closed_validation_reason(tmp_path: Path) -> None:
+    cfg, execution = config(), ModelExecution()
+    fields = {BODY: "Only participating clients.", "category_digest": "Daily summary."}
+    raw = json.dumps({"translations": [
+        {"id": BODY, "text": "Only participating clients."}, {"id": "category_digest", "text": "Сводка дня."},
+    ]})
+    with patch("digest.translation.complete", AsyncMock(return_value=(raw, {"finish_reason": "stop"}))) as call:
+        result = await translate_fields(fields, cfg, tmp_path, execution=execution)
+        repeated = await translate_fields(fields, cfg, tmp_path, execution=execution)
+    call.assert_awaited_once()
+    assert result.status == repeated.status == "fallback" and result.fields == fields
+    assert result.reasons == ["translation_failed"]
+    record = json.loads(next(tmp_path.glob("*.json")).read_text())
+    assert record["status"] == "incomplete" and record["error_kind"] == "contract_invalid"
+    assert record["validation_reason"] == "untranslated" and "validation_detail" not in record
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("saved", "accepted"), [("Только участвующие клиенты.", True),
+                                                 ("Only participating clients.", False)])
+async def test_saved_card_body_translation_revalidates_target_script(
+    tmp_path: Path, saved: str, accepted: bool,
+) -> None:
+    from digest.translation import _digest
+
+    cfg, execution = config(), ModelExecution()
+    fields = {BODY: "Only participating clients."}
+    raw = json.dumps({"translations": [{"id": BODY, "text": "Только участвующие клиенты."}]})
+    with patch("digest.translation.complete", AsyncMock(return_value=(raw, {"finish_reason": "stop"}))):
+        await translate_fields(fields, cfg, tmp_path, execution=execution)
+    path = next(tmp_path.glob("*.json"))
+    record = json.loads(path.read_text())
+    record["translated"] = {BODY: saved}
+    record["translated_sha256"] = _digest(record["translated"])
+    path.write_text(json.dumps(record, indent=2))
+    with patch("digest.translation.complete", AsyncMock(side_effect=AssertionError("No request"))) as call:
+        reused = await translate_fields(fields, cfg, tmp_path, execution=execution)
+    call.assert_not_called()
+    if accepted:
+        assert reused.status == "translated" and reused.fields == {BODY: saved} and reused.cache_hits == 1
+    else:
+        assert reused.status == "fallback" and reused.fields == fields
+        assert reused.reasons == ["cache_unavailable_or_invalid"]
 
 
 @pytest.mark.parametrize(("original", "translated", "accepted"), [
@@ -195,10 +348,10 @@ def test_numeric_contract_preserves_full_attached_literals(
 ) -> None:
     raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
     if accepted:
-        assert _parse(raw, {"a": original}) == {"a": translated}
+        assert _parse(raw, {"a": original}, "ru") == {"a": translated}
     else:
         with pytest.raises(ValueError, match="protected") as caught:
-            _parse(raw, {"a": original})
+            _parse(raw, {"a": original}, "ru")
         assert caught.value.field_id == "a" and caught.value.changed == ("numeric_literal",)
 
 
@@ -382,7 +535,7 @@ async def test_pipeline_uses_one_presentation_for_both_outputs_and_keeps_raw_rev
 
     async def translate(_role, messages, _config, **_kwargs):
         supplied = json.loads(messages[1]["content"])["fields"]
-        return json.dumps({"translations": [{"id": x["id"], "text": "Перевод: " + x["text"]} for x in supplied]}), {
+        return json.dumps({"translations": [{"id": x["id"], "text": russian(x["text"])} for x in supplied]}), {
             "finish_reason": "stop"
         }
 
@@ -828,13 +981,13 @@ async def test_invalid_closing_preserves_valid_main_and_terminal_cache_omission(
     elif defect == "protected_all":
         closing = replace(closing, summary='Helped 10 people; "preview". https://example.com/original')
 
-    def parse_with_generic_failure(text, originals):
+    def parse_with_generic_failure(text, originals, target_language):
         if originals == {"closing.summary": closing.summary}:
             if defect == "generic_value":
                 raise ValueError("SENTINEL_REJECTED_EXCEPTION")
             if defect == "generic_type":
                 raise TypeError("SENTINEL_REJECTED_EXCEPTION")
-        return _parse(text, originals)
+        return _parse(text, originals, target_language)
 
     async def answer(_role, messages, _config, **_kwargs):
         fields = json.loads(messages[1]["content"])["fields"]
@@ -1202,7 +1355,7 @@ async def test_optional_reservation_overflow_keeps_legacy_main_request_cache_and
 
     async def answer(_role, messages, _config, **_kwargs):
         requests.append(messages)
-        return json.dumps({"translations": [{"id": identity, "text": "Translated."}]}), {"finish_reason": "stop"}
+        return json.dumps({"translations": [{"id": identity, "text": "Итог."}]}), {"finish_reason": "stop"}
 
     with (
         patch("digest.translation.complete", side_effect=answer) as complete,
@@ -1217,7 +1370,7 @@ async def test_optional_reservation_overflow_keeps_legacy_main_request_cache_and
             fields, cfg, tmp_path / "optional", closing_summary="Kind.", execution=execution
         )
     assert baseline.status == actual.status == replay.status == "translated"
-    assert baseline.fields == actual.fields == replay.fields == {identity: "Translated."}
+    assert baseline.fields == actual.fields == replay.fields == {identity: "Итог."}
     assert actual.optional.status == replay.optional.status == "fallback"
     assert actual.calls == 1 and replay.calls == 0 and replay.cache_hits == 1
     assert complete.await_count == 2 and requests[0] == requests[1]
@@ -1244,7 +1397,7 @@ async def test_combined_cache_write_failure_preserves_main_without_fabricating_l
         supplied = json.loads(messages[1]["content"])["fields"]
         if malformed:
             supplied = [item for item in supplied if item["id"] != "closing.summary"]
-        return json.dumps({"translations": [{"id": item["id"], "text": "Translated."} for item in supplied]}), {
+        return json.dumps({"translations": [{"id": item["id"], "text": "Перевод."} for item in supplied]}), {
             "finish_reason": "stop"
         }
 
@@ -1268,7 +1421,7 @@ async def test_combined_cache_write_failure_preserves_main_without_fabricating_l
             fields, cfg, tmp_path / "combined", closing_summary="Kind.", execution=execution
         )
         assert path.read_bytes() == saved
-    assert first.status == "translated" and first.fields == {"main": "Translated."}
+    assert first.status == "translated" and first.fields == {"main": "Перевод."}
     assert first.optional.status == "fallback" and first.optional.reasons == ["closing_cache_unavailable"]
     assert replay.status == "fallback" and replay.fields == fields and replay.calls == 0
     assert "previous_attempt_incomplete" in replay.reasons
@@ -1895,7 +2048,7 @@ async def test_fresh_synthesis_status_changes_only_normal_notice_request_and_has
         calls.append((role, messages, asdict(routed.llm), {key: value for key, value in kwargs.items()
                                                        if key != "execution"}))
         fields = json.loads(messages[1]["content"])["fields"]
-        return json.dumps({"translations": [{"id": item["id"], "text": "Перевод: " + item["text"]}
+        return json.dumps({"translations": [{"id": item["id"], "text": russian(item["text"])}
                                             for item in fields]}), {"finish_reason": "stop"}
 
     statuses = [combined_summary([], None, True, "en"),

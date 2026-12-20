@@ -51,6 +51,15 @@ SYSTEM = (
 _URL = re.compile(r"https?://[^\s<>]+")
 _NUMBER = re.compile(r"(?<!\w)[+-]?\d+(?:[.,:/-]\d+)*%?")
 _QUOTE = re.compile(r'"[^"\n]+"|“[^”\n]+”|«[^»\n]+»|`[^`\n]+`')
+# A translated card body must be mostly prose in the target language's script. Preserved
+# URLs, bare domains or file paths and quotations are not prose. Capitalized Latin words are
+# usually names or acronyms that a faithful translation keeps, while lowercase Latin words
+# are a sign of untranslated prose. These patterns only count words; they never change text.
+_TARGET_WORD = {"ru": re.compile(r"[А-Яа-яЁё]+(?:[-'][А-Яа-яЁё]+)*")}
+_LOWERCASE_LATIN_WORD = re.compile(r"(?<![\w-])[a-z]+(?:[-'][A-Za-z]+)*(?![\w-])")
+_TITLE_LATIN_WORD = re.compile(r"(?<![\w-])[A-Z][a-z]+(?:[-'][A-Za-z]+)*(?![\w-])")
+_BARE_DOMAIN_OR_PATH = re.compile(r"(?<![\w@])[\w-]+(?:\.[\w-]+)+(?:/\S*)?")
+_SINGLE_QUOTE = re.compile(r"‘[^’\n]+’|(?<!\w)'[^'\n]+'(?!\w)")
 MAX_CACHE_BYTES = 2 * 1024 * 1024
 
 
@@ -139,6 +148,7 @@ def protected_content_equal(original: str, translated: str) -> bool:
 
 _ValidationReason = Literal[
     "extraction", "envelope", "field_shape", "identity_or_text", "protected_content", "coverage",
+    "untranslated",
 ]
 
 
@@ -164,7 +174,31 @@ def _translation_json(text: str) -> object:
         raise _TranslationValidationError("extraction", "No valid translation JSON found.") from None
 
 
-def _parse(text: str, originals: dict[str, str]) -> dict[str, str]:
+def _is_card_body(identity: str) -> bool:
+    return identity.startswith("article:") or identity == "closing.summary"
+
+
+def _untranslated(original: str, translated: str, target_language: str) -> bool:
+    """A card body that echoes the canonical text or is mostly not target-language prose.
+
+    Rejects when Latin prose words outnumber target-script words more than twice. Title-case
+    Latin words count only when the body has at most two target-script words, so ordinary
+    names stay allowed while a title-case English sentence with one Cyrillic name does not.
+    """
+    if translated.strip() == original.strip():
+        return True
+    target_word = _TARGET_WORD.get(target_language)
+    if target_word is None:
+        return False
+    prose = _SINGLE_QUOTE.sub(" ", _QUOTE.sub(" ", _BARE_DOMAIN_OR_PATH.sub(" ", _URL.sub(" ", translated))))
+    target_words = len(target_word.findall(prose))
+    latin_words = len(_LOWERCASE_LATIN_WORD.findall(prose))
+    if target_words <= 2:
+        latin_words += len(_TITLE_LATIN_WORD.findall(prose))
+    return target_words == 0 or latin_words > 2 * target_words
+
+
+def _parse(text: str, originals: dict[str, str], target_language: str) -> dict[str, str]:
     raw = _translation_json(text)
     if not isinstance(raw, dict) or set(raw) != {"translations"} or not isinstance(raw["translations"], list):
         raise _TranslationValidationError("envelope", "Invalid translation envelope.")
@@ -182,13 +216,19 @@ def _parse(text: str, originals: dict[str, str]) -> dict[str, str]:
                 "protected_content", "Translation changed a protected URL, numeric literal or quotation.",
                 field_id=identity, changed=changed,
             )
+        if _is_card_body(identity) and _untranslated(originals[identity], translated, target_language):
+            raise _TranslationValidationError(
+                "untranslated", "Translated card body is not in the target language.", field_id=identity,
+            )
         result[identity] = translated
     if set(result) != set(originals):
         raise _TranslationValidationError("coverage", "Incomplete translation field coverage.")
     return result
 
 
-def _read_record(path: Path, binding: str, originals: dict[str, str]) -> dict[str, str] | None:
+def _read_record(
+    path: Path, binding: str, originals: dict[str, str], target_language: str,
+) -> dict[str, str] | None:
     if path.is_symlink() or path.stat().st_size > MAX_CACHE_BYTES:
         raise ValueError("Unsafe translation cache record.")
     record = json.loads(path.read_text())
@@ -202,7 +242,7 @@ def _read_record(path: Path, binding: str, originals: dict[str, str]) -> dict[st
     if not isinstance(translated, dict) or record.get("translated_sha256") != _digest(translated):
         raise ValueError("Invalid cached translation.")
     raw = json.dumps({"translations": [{"id": k, "text": v} for k, v in translated.items()]})
-    return _parse(raw, originals)
+    return _parse(raw, originals, target_language)
 
 
 def _batches(fields: dict[str, str], max_input_chars: int) -> tuple[list[dict[str, str]], list[str]]:
@@ -298,10 +338,10 @@ def _closing_batch(
 
 
 def _parse_batch(
-    text: str, required: dict[str, str], requested: dict[str, str],
+    text: str, required: dict[str, str], requested: dict[str, str], target_language: str,
 ) -> tuple[dict[str, str], TranslationResult | None, _TranslationValidationError | None]:
     if required == requested:
-        return _parse(text, required), None, None
+        return _parse(text, required, target_language), None, None
     raw = _translation_json(text)
     if not isinstance(raw, dict) or set(raw) != {"translations"} or not isinstance(raw["translations"], list):
         raise _TranslationValidationError("envelope", "Invalid translation envelope.")
@@ -311,17 +351,17 @@ def _parse_batch(
         target = (main if isinstance(item, dict) and isinstance(item.get("id"), str)
                   and item["id"] in required else optional)
         target.append(item)
-    translated = _parse(json.dumps({"translations": main}), required)
+    translated = _parse(json.dumps({"translations": main}), required, target_language)
     original = {"closing.summary": requested["closing.summary"]}
     try:
-        closing = _parse(json.dumps({"translations": optional}), original)
+        closing = _parse(json.dumps({"translations": optional}), original, target_language)
     except (ValueError, TypeError) as exc:
         validation = exc if isinstance(exc, _TranslationValidationError) else None
         return translated, TranslationResult(original, "fallback", reasons=["closing_contract_invalid"]), validation
     return translated, TranslationResult(closing, "translated"), None
 
 
-def _cached_optional(raw: object, original: str) -> TranslationResult:
+def _cached_optional(raw: object, original: str, target_language: str) -> TranslationResult:
     if (not isinstance(raw, dict)
             or set(raw) != {"fields", "status", "calls", "cache_hits", "reasons", "optional"}
             or not isinstance(raw["fields"], dict) or raw["optional"] is not None
@@ -332,7 +372,7 @@ def _cached_optional(raw: object, original: str) -> TranslationResult:
     if closing.status == "translated" and closing.reasons == []:
         closing.fields = _parse(json.dumps({"translations": [
             {"id": key, "text": value} for key, value in closing.fields.items()
-        ]}), {"closing.summary": original})
+        ]}), {"closing.summary": original}, target_language)
         closing.cache_hits = 1
     elif (closing.status != "fallback" or closing.fields != {"closing.summary": original}
           or closing.reasons not in (["closing_contract_invalid"], ["closing_output_allowance"])):
@@ -431,7 +471,7 @@ def _read_batch(
     settings: TranslationConfig,
 ) -> tuple[dict[str, str], TranslationResult | None] | None:
     if required == requested:
-        translated = _read_record(path, binding, required)
+        translated = _read_record(path, binding, required, settings.target_language)
         return (translated, None) if translated is not None else None
     if path.is_symlink() or path.stat().st_size > MAX_CACHE_BYTES:
         raise ValueError("Unsafe combined translation cache record.")
@@ -457,8 +497,8 @@ def _read_batch(
         raise ValueError("Invalid cached combined translation.")
     main = _parse(json.dumps({"translations": [
         {"id": key, "text": value} for key, value in translated.items()
-    ]}), required)
-    closing = _cached_optional(optional, requested["closing.summary"])
+    ]}), required, settings.target_language)
+    closing = _cached_optional(optional, requested["closing.summary"], settings.target_language)
     return main, closing
 
 
@@ -593,7 +633,9 @@ async def translate_fields(
                 if usage.get("finish_reason") not in {"stop", "STOP"}:
                     raise ValueError("Translation completion is incomplete or unknown.")
                 phase = "contract_invalid"
-                translated, optional, closing_validation = _parse_batch(response, batch, requested)
+                translated, optional, closing_validation = _parse_batch(
+                    response, batch, requested, settings.target_language,
+                )
                 if optional is not None:
                     record.update(optional=asdict(optional), optional_sha256=_digest(asdict(optional)),
                                   response_sha256=hashlib.sha256(response.encode()).hexdigest(),
