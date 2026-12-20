@@ -1818,8 +1818,10 @@ async def test_retry_waits_cannot_cross_original_or_earlier_deadline(
 
 
 @respx.mock
-@pytest.mark.parametrize("kind", ["default", "server", "transport", "completion", "validation", "repeated"])
-async def test_retry_is_exclusive_to_one_explicit_429(
+@pytest.mark.parametrize(
+    "kind", ["default", "server", "transport", "completion", "validation", "extraction", "repeated"],
+)
+async def test_retry_is_one_extra_for_429_transient_5xx_or_extraction_only(
     tmp_path: Path, retry_clock: tuple[list[float], list[float]], kind: str,
 ) -> None:
     cfg, execution = config(), ModelExecution()
@@ -1832,25 +1834,108 @@ async def test_retry_is_exclusive_to_one_explicit_429(
             return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}, "finish_reason": "length"}]})
         if kind == "validation":
             return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})
+        if kind == "extraction":
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": "no JSON here"}, "finish_reason": "stop"}]},
+            )
         return httpx.Response(503 if kind == "server" else 429, headers={"retry-after": "0"})
 
     route = respx.post("https://api.groq.com/openai/v1/chat/completions").mock(side_effect=respond)
     fields = {"a": "Original."}
     result = await translate_fields(fields, cfg, tmp_path, execution=execution, retry_explicit_429=kind != "default")
-    expected = 2 if kind == "repeated" else 1
+    # One extra in total: a second admissible failure is terminal; envelope and transport failures get none.
+    expected = 2 if kind in {"repeated", "server", "extraction"} else 1
     assert result.fields == fields and result.status == "fallback"
     assert result.calls == execution.request_state(cfg.llm).requests_attempted == route.call_count == expected
     path, = tmp_path.glob("*.json")
     saved = path.read_bytes()
     record = json.loads(saved)
-    assert record["error_kind"] == {"completion": "completion_incomplete", "validation": "contract_invalid"}.get(
-        kind, "provider_failure",
-    )
-    if kind == "repeated":
-        assert record["http_rejection"]["http_status"] == 429
+    assert record["error_kind"] == {
+        "completion": "completion_incomplete", "validation": "contract_invalid", "extraction": "contract_invalid",
+    }.get(kind, "provider_failure")
+    if kind in {"repeated", "server"}:
+        assert record["http_rejection"]["http_status"] == (429 if kind == "repeated" else 503)
+    if kind == "extraction":
+        assert record["validation_reason"] == "extraction"
     replay = await translate_fields(fields, cfg, tmp_path, execution=ModelExecution(), retry_explicit_429=True)
     assert replay.calls == 0 and replay.reasons == ["previous_attempt_incomplete"]
     assert path.read_bytes() == saved and route.call_count == expected
+
+
+@respx.mock
+@pytest.mark.parametrize("first", ["server", "extraction"])
+@pytest.mark.parametrize("opted_in", [True, False])
+async def test_transient_or_unreadable_first_answer_recovers_with_the_single_extra(
+    tmp_path: Path, retry_clock: tuple[list[float], list[float]], first: str, opted_in: bool,
+) -> None:
+    cfg, execution = config(), ModelExecution()
+    cfg.translation = replace(cfg.translation, timeout_seconds=150)
+    fields = {BODY: "Only participating clients."}
+    answers = [
+        httpx.Response(503, headers={"retry-after": "0"}) if first == "server" else httpx.Response(
+            200, json={"choices": [{"message": {"content": "Sorry, here it is"}, "finish_reason": "stop"}]},
+        ),
+        httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
+            {"translations": [{"id": BODY, "text": "Только участвующие клиенты."}]}, ensure_ascii=False,
+        )}, "finish_reason": "stop"}]}),
+    ]
+    route = respx.post("https://api.groq.com/openai/v1/chat/completions").mock(side_effect=answers)
+    result = await translate_fields(fields, cfg, tmp_path, execution=execution, retry_explicit_429=opted_in)
+    if opted_in:
+        assert result.status == "translated" and result.fields == {BODY: "Только участвующие клиенты."}
+        assert result.calls == route.call_count == 2
+        record = json.loads(next(tmp_path.glob("*.json")).read_text())
+        assert record["status"] == "translated" and "validation_reason" not in record
+    else:
+        assert result.status == "fallback" and result.fields == fields and route.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize("order", [("server", "extraction"), ("extraction", "server")])
+async def test_transient_and_unreadable_failures_share_the_single_extra(
+    tmp_path: Path, retry_clock: tuple[list[float], list[float]], order: tuple[str, str],
+) -> None:
+    cfg, execution = config(), ModelExecution()
+    cfg.translation = replace(cfg.translation, timeout_seconds=150)
+    unreadable = httpx.Response(
+        200, json={"choices": [{"message": {"content": "no JSON here"}, "finish_reason": "stop"}]},
+    )
+    responses = {"server": httpx.Response(503, headers={"retry-after": "0"}), "extraction": unreadable}
+    route = respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
+        side_effect=[responses[order[0]], responses[order[1]]],
+    )
+    fields = {"a": "Original."}
+    result = await translate_fields(fields, cfg, tmp_path, execution=execution, retry_explicit_429=True)
+    assert result.status == "fallback" and result.calls == route.call_count == 2
+    record = json.loads(next(tmp_path.glob("*.json")).read_text())
+    if order[1] == "extraction":
+        assert (record["error_kind"], record["validation_reason"]) == ("contract_invalid", "extraction")
+    else:
+        assert record["error_kind"] == "provider_failure" and record["http_rejection"]["http_status"] == 503
+
+
+@pytest.mark.asyncio
+async def test_unreadable_answer_keeps_its_diagnosis_when_no_second_call_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from digest import translation
+
+    cfg, execution = config(), ModelExecution()
+
+    async def wait_past_deadline(*_args: Any) -> None:
+        raise RuntimeError("Translation retry wait exceeds its time allowance.")
+
+    monkeypatch.setattr(translation, "_wait_for_translation_retry", wait_past_deadline)
+    answer = AsyncMock(return_value=("no JSON here", {"finish_reason": "stop"}))
+    with patch("digest.translation.complete", answer):
+        result = await translate_fields({"a": "Original."}, cfg, tmp_path, execution=execution,
+                                        retry_explicit_429=True)
+    answer.assert_awaited_once()
+    assert result.status == "fallback" and result.calls == 1
+    record = json.loads(next(tmp_path.glob("*.json")).read_text())
+    assert (record["error"], record["error_kind"], record["validation_reason"]) == (
+        "ValueError", "contract_invalid", "extraction",
+    )
 
 
 @respx.mock

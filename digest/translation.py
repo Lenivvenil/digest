@@ -14,11 +14,12 @@ import os
 import re
 import time
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from copy import copy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from digest._serialization import extract_json as _extract_json
 from digest._util import atomic_json_write
@@ -61,6 +62,9 @@ _TITLE_LATIN_WORD = re.compile(r"(?<![\w-])[A-Z][a-z]+(?:[-'][A-Za-z]+)*(?![\w-]
 _BARE_DOMAIN_OR_PATH = re.compile(r"(?<![\w@])[\w-]+(?:\.[\w-]+)+(?:/\S*)?")
 _SINGLE_QUOTE = re.compile(r"‘[^’\n]+’|(?<!\w)'[^'\n]+'(?!\w)")
 MAX_CACHE_BYTES = 2 * 1024 * 1024
+# Call-local HTTP statuses that admit the single opted-in extra completion: rate limiting
+# and transient server errors. Timeouts and other failures carry no admissible status.
+_RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
 @dataclass
@@ -517,6 +521,96 @@ async def _wait_for_translation_retry(
         await asyncio.sleep(cooldown - now)
 
 
+@dataclass
+class _RetryBudget:
+    """At most one opted-in extra completion per translation invocation, not per batch."""
+
+    allowed: bool
+    used: bool = False
+
+    def take(self) -> bool:
+        if not self.allowed or self.used:
+            return False
+        self.used = True
+        return True
+
+
+@dataclass
+class _BatchAttempt:
+    """Failure phase and the final attempted call's rejections for the batch record."""
+
+    phase: str = "provider_failure"
+    rejections: list[HTTPRejection] = field(default_factory=list)
+
+
+_ParsedBatch = tuple[dict[str, str], "TranslationResult | None", "_TranslationValidationError | None"]
+
+
+async def _complete_and_parse(
+    attempt: _BatchAttempt,
+    retry: _RetryBudget,
+    result: TranslationResult,
+    deadline: float,
+    *,
+    call: Callable[[list[HTTPRejection]], Awaitable[tuple[str, dict[str, Any]]]],
+    wait: Callable[[], Awaitable[None]],
+    parse: Callable[[str], _ParsedBatch],
+) -> tuple[str, dict[str, Any], _ParsedBatch]:
+    """Complete and validate one reserved batch, with at most the invocation's single extra.
+
+    The extra is admitted only for a first call that fails with exactly one call-local
+    rejection whose HTTP status is 429 or a transient 5xx, or for a complete answer with
+    no readable translation JSON (`extraction`). Protected-content, coverage, language and
+    every other failure keep the existing terminal fallback. Both calls share the deadline.
+    """
+
+    dispatched = False
+
+    async def retried() -> tuple[str, dict[str, Any]]:
+        nonlocal dispatched
+        attempt.phase = "provider_failure"
+        async with asyncio.timeout_at(deadline):
+            await wait()
+            # Final failure diagnostics describe only the final attempted call.
+            attempt.rejections = []
+            result.calls += 1
+            dispatched = True
+            return await call(attempt.rejections)
+
+    def finished(response: str, usage: dict[str, Any]) -> _ParsedBatch:
+        attempt.phase = "completion_incomplete"
+        if usage.get("finish_reason") not in {"stop", "STOP"}:
+            raise ValueError("Translation completion is incomplete or unknown.")
+        attempt.phase = "contract_invalid"
+        return parse(response)
+
+    try:
+        async with asyncio.timeout_at(deadline):
+            response, usage = await call(attempt.rejections)
+    except RuntimeError:
+        rejections = attempt.rejections
+        if (len(rejections) != 1 or rejections[0].http_status not in _RETRYABLE_HTTP_STATUSES
+                or not retry.take()):
+            raise
+        response, usage = await retried()
+    try:
+        return response, usage, finished(response, usage)
+    except _TranslationValidationError as exc:
+        if exc.reason != "extraction" or not retry.take():
+            raise
+        unreadable = exc
+    try:
+        response, usage = await retried()
+    except Exception:
+        if dispatched:
+            raise
+        # No second call was made (the wait reached the deadline), so the record keeps
+        # the original unreadable-answer diagnosis, like a 429 that cannot be retried.
+        attempt.phase = "contract_invalid"
+        raise unreadable from None
+    return response, usage, finished(response, usage)
+
+
 async def translate_fields(
     fields: dict[str, str], config: Config, cache_dir: Path, *, execution: ModelExecution,
     deadline: float | None = None,
@@ -557,7 +651,7 @@ async def translate_fields(
     except (OSError, ValueError):
         return TranslationResult(dict(fields), "fallback", reasons=["cache_unavailable"])
     base_calls = 0
-    retry_used = False
+    retry = _RetryBudget(allowed=retry_explicit_429)
     for batch in batches:
         requested = {**batch, "closing.summary": closing_summary or ""} if batch is closing_batch else batch
         selection_hash = _digest(selection_binding) if batch is closing_batch else None
@@ -604,37 +698,26 @@ async def translate_fields(
                 os.fsync(handle.fileno())
             base_calls += 1
             result.calls += 1
-            phase = "provider_failure"
-            http_rejections: list[HTTPRejection] = []
+            attempt = _BatchAttempt()
+
+            async def call(
+                rejections: list[HTTPRejection], messages: list[dict[str, str]] = messages,
+            ) -> tuple[str, dict[str, Any]]:
+                return await complete(
+                    LLMRole.SUMMARIZE, messages, translation_config,
+                    execution=translation_execution, http_rejections=rejections,
+                    provider_override=route, temperature=0, max_output_tokens=settings.max_output_tokens,
+                )
+
+            async def wait() -> None:
+                await _wait_for_translation_retry(config, execution, route, deadline)
+
+            def parse(text: str, batch: dict[str, str] = batch, requested: dict[str, str] = requested) -> _ParsedBatch:
+                return _parse_batch(text, batch, requested, settings.target_language)
+
             try:
-                async with asyncio.timeout_at(deadline):
-                    try:
-                        response, usage = await complete(
-                            LLMRole.SUMMARIZE, messages, translation_config,
-                            execution=translation_execution, http_rejections=http_rejections,
-                            provider_override=route, temperature=0, max_output_tokens=settings.max_output_tokens,
-                        )
-                    except RuntimeError:
-                        if (not retry_explicit_429 or retry_used or len(http_rejections) != 1
-                                or http_rejections[0].http_status != 429):
-                            raise
-                        # One extra belongs to this invocation and exclusive reservation.
-                        retry_used = True
-                        await _wait_for_translation_retry(config, execution, route, deadline)
-                        # Final failure diagnostics describe only the final attempted call.
-                        http_rejections = []
-                        result.calls += 1
-                        response, usage = await complete(
-                            LLMRole.SUMMARIZE, messages, translation_config,
-                            execution=translation_execution, http_rejections=http_rejections,
-                            provider_override=route, temperature=0, max_output_tokens=settings.max_output_tokens,
-                        )
-                phase = "completion_incomplete"
-                if usage.get("finish_reason") not in {"stop", "STOP"}:
-                    raise ValueError("Translation completion is incomplete or unknown.")
-                phase = "contract_invalid"
-                translated, optional, closing_validation = _parse_batch(
-                    response, batch, requested, settings.target_language,
+                response, usage, (translated, optional, closing_validation) = await _complete_and_parse(
+                    attempt, retry, result, deadline, call=call, wait=wait, parse=parse,
                 )
                 if optional is not None:
                     record.update(optional=asdict(optional), optional_sha256=_digest(asdict(optional)),
@@ -650,11 +733,11 @@ async def translate_fields(
             except (Exception, asyncio.CancelledError) as exc:
                 error = "ValueError" if isinstance(exc, _TranslationValidationError) else type(exc).__name__
                 validation = (exc if isinstance(exc, _TranslationValidationError)
-                              and phase == "contract_invalid" else None)
+                              and attempt.phase == "contract_invalid" else None)
                 reason = validation.reason if validation is not None else None
-                record.update(status="incomplete", error=error, error_kind=phase)
+                record.update(status="incomplete", error=error, error_kind=attempt.phase)
                 _check_combined_size(record)
-                atomic_json_write(path, _with_failure_diagnostics(record, http_rejections, reason, validation))
+                atomic_json_write(path, _with_failure_diagnostics(record, attempt.rejections, reason, validation))
                 if isinstance(exc, asyncio.CancelledError):
                     raise
                 result.reasons.append("translation_failed")

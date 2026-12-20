@@ -211,7 +211,9 @@ they do not fix Russian output or identify a historical limiting quota. Refs #55
 ### Bounded rejection admission (#55)
 
 [ADR0005](0005-optional-presentation-translation.md#bounded-prepared-main-429-recovery-55)
-now uses call-local explicit HTTP 429 facts for one prepared-main extra completion.
+now uses call-local explicit HTTP 429 facts for one prepared-main extra completion;
+its #301 amendment also admits a transient 5xx status or an unreadable answer for the
+same single extra.
 Missing diagnostics fail closed; raw shared cooldown controls waiting. Provider
 `max_retries=0`, pacing and physical reservation ordering remain unchanged. Failure
 metadata describes only the final attempted call; successful retries retain none.
@@ -252,8 +254,8 @@ reserve and uses no post-send time. Check synchronous boundaries before/after;
 async timeout cannot preempt filesystem stalls or guarantee complete preparation.
 External cancellation is propagated after best-effort failure capture.
 
-With main translation configured for one base batch and its existing one-429
-extra, the coordinated configured generation maximum is primary/fallback 2 +
+With main translation configured for one base batch and its existing single
+extra (429, transient 5xx or unreadable answer since #301), the coordinated configured generation maximum is primary/fallback 2 +
 main translation 2 + synthesis 1 + investigation 3 + supplement translation 1 +
 report-only resume 0 = 9. The summed output ceilings remain at most 24,576 when
 replacing the former 4,096 resume slot. This is neither actual usage nor TPM/free
