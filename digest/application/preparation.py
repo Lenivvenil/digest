@@ -134,7 +134,11 @@ def plan_candidate_inputs(
     progress, inventory, delivered = pool.progress, pool.inventory, pool.delivered
     from digest.adapters.storage.candidate_progress import MAX_BYTES, progress_size
     from digest.application.candidate_review import merge_candidates, plan_packet
-    from digest.domain.editorial.candidate_policy import packet_articles, pending_completed_report
+    from digest.domain.editorial.candidate_policy import (
+        deferred_candidates,
+        packet_articles,
+        pending_completed_report,
+    )
     from digest.radar import AllFeedsFailedError
     from digest.radar.collector import _prune_cache
 
@@ -173,6 +177,20 @@ def plan_candidate_inputs(
         sum(item.status == "duplicate" for item in progress.candidates.values()),
         len(packet.evidence.items) if packet is not None else 0,
     )
+    if report is None and packet is not None:
+        left_out = deferred_candidates(progress, packet)
+        admitted_categories = {saved.category for saved in packet.articles}
+        logging.getLogger(__name__).info(
+            "Candidate admission: %d admitted, %d eligible left out by packet limits (%s); "
+            "categories with eligible work but none admitted: %s",
+            len(packet.articles),
+            sum(counts["unseen"] + counts["retry"] for counts in left_out.values()),
+            ", ".join(
+                f"{category}: {counts['unseen']} unseen, {counts['retry']} retry"
+                for category, counts in left_out.items()
+            ) or "none",
+            ", ".join(sorted(set(left_out) - admitted_categories)) or "none",
+        )
     stored_bytes = progress_size(progress, cache_dir)
     logging.getLogger(__name__).info(
         "Candidate storage: %d bytes used; %d bytes remaining", stored_bytes, MAX_BYTES - stored_bytes

@@ -39,6 +39,26 @@ def packet_articles(packet: CandidatePacket) -> dict[str, list[Article]]:
     return grouped
 
 
+def deferred_candidates(progress: CandidateProgress, packet: CandidatePacket) -> dict[str, dict[str, int]]:
+    """Eligible unfinished candidates outside a packet, counted by category.
+
+    ``unseen`` were never planned; ``retry`` await technical continuation. The
+    packet's evidence bundle keeps ``omitted_articles=0`` for candidate packets,
+    so this is the only account of work that the admission limits left out.
+    Counts reflect the progress as passed, not a reconstruction of an earlier day.
+    """
+    admitted = {article_hash(saved.title, saved.link) for saved in packet.articles}
+    deferred: dict[str, dict[str, int]] = {}
+    for identity, candidate in progress.candidates.items():
+        if not candidate.eligible or identity in admitted:
+            continue
+        if candidate.status not in {"not_presented", "technical_pending"}:
+            continue
+        counts = deferred.setdefault(candidate.article.category, {"unseen": 0, "retry": 0})
+        counts["unseen" if candidate.status == "not_presented" else "retry"] += 1
+    return dict(sorted(deferred.items()))
+
+
 def register_occurrence(
     progress: CandidateProgress,
     identity: str,

@@ -11,6 +11,7 @@ from digest._util import utc_instant as _instant
 from digest.adapters.storage import candidate_objects as storage
 from digest.adapters.storage.candidate_progress import MAX_BYTES, materialize_progress, progress_size, write_progress
 from digest.domain.editorial.attempts import restore_review
+from digest.domain.editorial.candidate_policy import deferred_candidates
 from digest.domain.editorial.candidates import Candidate, CandidateProgress, accepted_empty_packet, proof_packets
 from digest.domain.editorial.dispositions import CandidateDispositionAttempt
 from digest.domain.editorial.reviews import BlindReviewReport
@@ -118,6 +119,8 @@ def ensure_report_accounting(
         "oldest_eligible_unfinished_age_hours": max(0, (instant - min(unfinished)).total_seconds() / 3600)
         if unfinished
         else None,
+        # As of this accounting, not plan time on a resumed or imported report.
+        "deferred_by_category": deferred_candidates(progress, packet),
         "latest_observed_occurrences": len(inventory.get("observations", [])),
         "current_collection": inventory,
         "limits": "Model judgments over RSS metadata; not semantic correctness or full-source reading",

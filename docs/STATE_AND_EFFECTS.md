@@ -461,7 +461,7 @@ The runtime must preserve saved work on failure and serialize writers sharing st
 | `.cache/pending_sources.json`, `discovery_delivery.json` | Saved proposals and separately bound discovery reservation/delivery history. |
 | `.cache/native_discovery/`, referenced `.cache/native/` records | Opt-in immutable discovery request/raw prefill, same-run reservation and exclusive consumption evidence; no changes to legacy identity schemas. |
 | `.cache/compact_issue.json` | Legacy direct-compact reservation; unresolved legacy sending also blocks prepared publication. |
-| `digests/*.review.json`, `*.candidates.json` | Review and candidate-accounting evidence associated with archived output. |
+| `digests/*.review.json`, `*.candidates.json` | Review and candidate-accounting evidence associated with archived output. The candidate summary's `deferred_by_category` counts eligible unseen and retry work left out by packet limits, as of that accounting; older sidecars lack it. |
 
 Discovery checkpoints each validated, deduplicated generated proposal before the next
 validation await: strict pending replacement, then delivery-metadata replacement.

@@ -432,3 +432,19 @@ schema, detail/token budget or primary/fallback allowance changes are included.
 #121 and #132 remain open for ordinary outcome evidence, meaningful professional/trial
 contrasts, sustainability and useful cross-field recommendations. Deployment and
 those acceptance outcomes must be established separately.
+
+## Admission-limit diagnostics (#306, 2026-12-20)
+
+Candidate packets always carry `omitted_articles=0` in their evidence bundle; that
+field is the generic builder's trim count and says nothing about eligible work that
+the packet's article or character limit left out. Planning now logs one English
+`Candidate admission` line with the admitted count, eligible unseen and retry work
+left out by category, and the categories that had eligible work but no admitted item.
+The archived `.candidates.json` summary adds `deferred_by_category` with the same
+counts as of that accounting, which on a resumed or imported report is later than
+planning. The bundle, its identity, prompt bytes, packet keys and storage key sets
+are unchanged, and older sidecars without the key remain valid. Ordering is not
+changed here: coeval heads are still ordered by effective priority and then source
+name, so when there are more source groups than slots the same low-priority sources
+can lose every day. That correction is separate work.
+
