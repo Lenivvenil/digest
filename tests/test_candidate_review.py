@@ -342,6 +342,7 @@ def test_private_archive_exact_match_summary_and_legacy_compatibility(tmp_path: 
         "technical_pending": 0,
     }
     assert saved["summary"]["registered_identities"] == 21
+    assert saved["summary"]["deferred_by_category"] == {"tech": {"unseen": 1, "retry": 0}}
     original = sidecar.read_bytes()
     mark_prepared(progress, packet.evidence.bundle_id, tmp_path)
     assert archive_candidate_accounting(report, archive, tmp_path) == sidecar
@@ -1086,3 +1087,82 @@ def test_candidate_acceptance_rejects_a_different_resolved_report(
     with pytest.raises(ValueError, match="does not bind the resolved candidate review"):
         accept_preparation(snapshot, result, cache_dir=str(tmp_path))
     assert not list(tmp_path.iterdir())
+
+
+def _spread(
+    categories: dict[str, int], per_category: int = 5, published: datetime = NOW,
+) -> tuple[Config, dict[str, list[Article]]]:
+    """One single-item source per slot; ``categories`` maps each category to its source priority."""
+    config = fixture_config()
+    config.sources = []
+    articles: dict[str, list[Article]] = {}
+    for category, priority in categories.items():
+        for index in range(per_category):
+            name = f"{category}-{index}"
+            url = f"https://{name}.example/feed"
+            config.sources.append(SourceConfig(name, url, category, True, priority=priority))
+            articles.setdefault(category, []).append(
+                Article(f"{name} news", f"https://{name}.example/item", "Evidence excerpt", name, category, published)
+            )
+    return config, articles
+
+
+def test_admission_overflow_names_left_out_candidates_by_category_without_changing_the_bundle() -> None:
+    from digest.domain.editorial.candidate_policy import deferred_candidates
+
+    # 30 sources, 20 slots: the low-priority category loses every slot to coeval higher-priority heads.
+    config, articles = _spread({"ai": 5, "cloud": 5, "dev": 5, "security": 5, "science": 1, "world": 1})
+    progress = merge_candidates(CandidateProgress(), articles, config, {}, now=NOW)
+    packet = plan_packet(progress, config, NOW)
+    assert packet is not None and len(packet.articles) == 20
+    assert packet.evidence.omitted_articles == 0  # The candidate bundle and its identity stay unchanged.
+    deferred = deferred_candidates(progress, packet)
+    assert sum(counts["unseen"] for counts in deferred.values()) == 10
+    assert all(counts["retry"] == 0 for counts in deferred.values())
+    assert {saved.category for saved in packet.articles} == {"ai", "cloud", "dev", "security"}
+    assert deferred == {"science": {"unseen": 5, "retry": 0}, "world": {"unseen": 5, "retry": 0}}
+
+
+def test_admission_without_overflow_leaves_nothing_out() -> None:
+    from digest.domain.editorial.candidate_policy import deferred_candidates
+
+    config, articles = population(5)
+    progress = merge_candidates(CandidateProgress(), articles, config, {}, now=NOW)
+    packet = plan_packet(progress, config, NOW)
+    assert packet is not None and deferred_candidates(progress, packet) == {}
+
+
+def test_left_out_retry_work_is_counted_separately_and_ineligible_work_is_not() -> None:
+    from digest.domain.editorial.candidate_policy import deferred_candidates
+
+    config, articles = population(23)
+    progress = merge_candidates(CandidateProgress(), articles, config, {}, now=NOW)
+    packet = plan_packet(progress, config, NOW)
+    assert packet is not None
+    admitted = {(saved.title, saved.link) for saved in packet.articles}
+    outside = [item for item in progress.candidates.values() if (item.article.title, item.article.link) not in admitted]
+    assert len(outside) == 3
+    outside[0].status = "technical_pending"
+    outside[1].eligible = False
+    assert deferred_candidates(progress, packet) == {"tech": {"unseen": 1, "retry": 1}}
+
+
+def test_planning_logs_left_out_categories(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from digest.application.preparation import CandidatePool, plan_candidate_inputs
+    from digest.radar.collector import CollectionInventory
+
+    now = datetime.now(UTC)  # Planning rechecks recency against the current time.
+    config, articles = _spread(
+        {"ai": 5, "cloud": 5, "dev": 5, "security": 5, "science": 1, "world": 1}, published=now
+    )
+    progress = merge_candidates(CandidateProgress(), articles, config, {}, now=now)
+    with caplog.at_level(logging.INFO, logger="digest.application.preparation"):
+        plan_candidate_inputs(
+            CandidatePool(progress, CollectionInventory(), {}), config, config, {}, str(tmp_path), False
+        )
+    line = next(record.getMessage() for record in caplog.records if "Candidate admission" in record.getMessage())
+    assert "20 admitted, 10 eligible left out by packet limits" in line
+    assert "science: 5 unseen, 0 retry" in line and "world: 5 unseen, 0 retry" in line
+    assert line.endswith("categories with eligible work but none admitted: science, world")

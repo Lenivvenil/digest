@@ -3,6 +3,12 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Report candidate work that packet limits leave out. Planning logs the admitted count,
+  eligible unseen and retry candidates left out by category, and categories with
+  eligible work but nothing admitted; the archived candidate summary adds
+  `deferred_by_category`. The evidence bundle, its identity and the review request are
+  unchanged, and candidate packets still report `omitted_articles=0`. Admission order
+  is unchanged. Refs #306.
 - Recover presentation translation from one transient provider error or unreadable
   answer. In ordinary prepared publication, the existing single extra completion per
   invocation now also covers a first HTTP 500, 502, 503 or 504 and a complete answer
