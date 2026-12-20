@@ -217,7 +217,8 @@ Retained candidate evidence can grow, and sustainable throughput remains an
 operational property to measure.
 
 Within new candidate work, the oldest fitting eligible unseen identity gets the
-existing protected opportunity before technical retries and fresh/age backfill.
+existing protected opportunity before technical retries and fresh/age backfill,
+which gives each free place to the least-served category ([#309](../../decisions/0008-candidate-selection-progress.md#category-fair-admission-309-2026-12-20)).
 This limits one source of starvation without guaranteeing that arrivals above
 capacity can be drained. The [admission decision](../../decisions/0008-candidate-selection-progress.md#oldest-unseen-opportunity-amendment-196)
 records freshness, source-diversity and character-budget tradeoffs; admission is
