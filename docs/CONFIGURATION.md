@@ -209,7 +209,7 @@ translation:
   target_language: ru
   provider: gemini             # Must exist in llm.providers or an explicit review route
   model: YOUR_GEMINI_MODEL_ID  # Exact match to that configured provider/model
-  max_calls: 1                # Base batches; prepared main may make one extra 429 attempt
+  max_calls: 1                # Base batches; prepared main may make one extra attempt (429, 5xx, unreadable answer)
   timeout_seconds: 90         # Total budget, including shared pacing and the request
   max_output_tokens: 2048
   max_input_chars: 12000
@@ -221,8 +221,9 @@ reviews/evidence remain canonical. The target does not change analysis, review i
 or search queries. Telegram and Markdown receive the same presentation.
 
 The route is pinned without provider fallback. Ordinary prepared main presentation
-allows one same-route extra completion after an explicit HTTP 429, within shared
-cooldown and the same absolute deadline. `max_calls` limits base batches; cache hits
+allows one same-route extra completion after an explicit HTTP 429, a transient
+HTTP 500, 502, 503 or 504, or a complete answer with no readable translation JSON,
+within shared cooldown and the same absolute deadline. `max_calls` limits base batches; cache hits
 are free, so opted-in invocations allow at most `max_calls + 1` calls, not two per
 batch. Manual preparation and accepted-work resume share that policy. Category,
 standalone, legacy, dry-run and supplementary callers keep their no-retry default.

@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Recover presentation translation from one transient provider error or unreadable
+  answer. In ordinary prepared publication, the existing single extra completion per
+  invocation now also covers a first HTTP 500, 502, 503 or 504 and a complete answer
+  with no readable translation JSON. Protected-content, coverage and language failures
+  are still never retried, and other callers keep one call. Refs #301.
 - Reject untranslated card bodies in presentation translation. A card body (article
   summary or optional closer) that echoes the canonical English text, or is mostly
   English prose once URLs and quotations are set aside, now fails the existing

@@ -31,6 +31,7 @@ identities and must remain unchanged.
 - Retain canonical text and cache compatible translated batches by canonical content,
   target, provider/model and prompt identity. Reserve before a call; incomplete/unknown
   attempts do not automatically repeat. Only the [bounded prepared-main recovery](#bounded-prepared-main-429-recovery-55)
+  and its [#301 widening](#transient-and-unreadable-answer-recovery-301)
   below permits an in-process extra attempt on a newly reserved batch. A cache failure
   prevents the call or falls back to canonical text. A partial translated batch is never a mixed-language publication.
 - Use the same presentation for Telegram and Markdown; never change delivery accounting
@@ -241,11 +242,14 @@ call before dispatch. Each physical attempt retains its existing model-budget
 reservation without refund. Other callers retain the existing call ceiling.
 
 Only a first completion raising `RuntimeError` with exactly one call-local rejection
-whose integer HTTP status is 429 permits the extra. Missing diagnostics fail closed;
+whose integer HTTP status is 429 permits the extra (widened by the
+[#301 amendment](#transient-and-unreadable-answer-recovery-301) to transient 5xx
+statuses and unreadable answers). Missing diagnostics fail closed;
 exception text, historical metadata and optional provider error codes cannot admit
 it. Route, messages, output limit and provider `max_retries=0` stay unchanged. A second
 429, timeout, cancellation, 5xx, credential failure, unknown/incomplete completion,
-validation failure or persistence failure receives no retry.
+validation failure or persistence failure receives no retry; see the #301 amendment
+for the first-attempt 5xx and extraction cases that now share the same single extra.
 
 The existing shared cooldown, including raw `Retry-After` handling and its 60-second
 fallback, is authoritative; longer waits are not shortened. Bounded diagnostic header
@@ -619,3 +623,23 @@ not itself add native composition consumption of retained fragments. The subsequ
 [native destination extension](0007-compact-issue-reservation.md#native-counterevidence-destinations)
 adds that lifecycle only under a separately bound composition and final acceptance. See
 [operation, interruption recovery and rollback](../ADVANCED_OPERATIONS.md#native-delivered-origins).
+
+## Transient and unreadable answer recovery (#301)
+
+The single opted-in extra completion per invocation is also admitted when the first
+completion raises `RuntimeError` with exactly one call-local rejection whose HTTP
+status is 500, 502, 503 or 504, or when a complete answer (`finish_reason` stop)
+fails the parser with the closed reason `extraction`, meaning no readable translation
+JSON. The budget is unchanged: at most one extra `complete()` call per invocation,
+inside the same exclusive reservation, route, messages, output limit and absolute
+deadline, after the same shared cooldown and pacing wait. A 5xx sets no shared
+cooldown, so its extra follows after pacing only and a 5xx `Retry-After` is not
+honored. If the wait reaches the deadline before a second call after an unreadable
+answer, the record keeps `contract_invalid` with `validation_reason` `extraction`. Envelope, field-shape,
+identity, protected-content, coverage and `untranslated` failures, incomplete
+completions, timeouts without a status, cancellation and persistence failures still
+receive no retry, so protection of numbers, URLs and quotations is not weakened. The
+final record describes only the final attempt. Callers that do not opt in keep a
+single call. Repeating identical messages at temperature 0 can return the same
+unreadable answer; the extra then fails closed to the existing fallback.
+
