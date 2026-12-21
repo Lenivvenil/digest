@@ -3,6 +3,9 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Record the owner's decision that the repository is a personal project, public for
+  reading only, with no license grant, support, private vulnerability-reporting
+  channel or release commitments. Closes the public-readiness track in #148.
 - Align typography in the RSS quotation of a delivered investigation target. A model
   quotation that differs from the source title or excerpt only by U+2010, U+2011 or
   a nonbreaking space now records the exact source slice and passes revalidation,
