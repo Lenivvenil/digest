@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- License the engine under MIT (Copyright (c) 2026 Ivan Kuzmin) by the owner's
+  decision of 2026-12-21, replacing the same day's no-license decision. The package
+  declares `license = "MIT"` and ships LICENSE with the third-party notices. Help
+  stays best-effort through public issues, with no support or release commitments.
+  Refs #148.
 - Record the owner's decision that the repository is a personal project, public for
   reading only, with no license grant, support, private vulnerability-reporting
   channel or release commitments. Closes the public-readiness track in #148.
