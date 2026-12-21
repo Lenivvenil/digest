@@ -59,6 +59,32 @@ def _pre_303(system: str) -> str:
     return system.replace(EVENT_INVITATION, "", 1).replace(LATER_EFFECT, ";", 1)
 
 
+# Closing rubric changes from #127; reverted only to rebuild historical enabled-prompt bytes.
+PROCESS_STEP = (
+    "An opened investigation, inquiry, review, complaint or legal proceeding is a process step, not a "
+    "resolution: it does not show that a problem was fixed, order restored or anyone held to account, and "
+    "cannot be the positive basis. Such an item may still be an accurate main card that states only what "
+    "was opened. "
+)
+MAIN_RENAMES = (
+    ("Keep main cards in selections", "Keep professional cards in selections"),
+    ("outside the main agenda", "outside the usual professional agenda"),
+    ("up to D-1 main details plus one closer, or D main details with null",
+     "up to D-1 professional details plus one closer, or D professional details with null"),
+)
+
+
+def _pre_127(system: str) -> str:
+    if "Closing contract v2" not in system:
+        return system
+    assert system.count(PROCESS_STEP) == 1
+    system = system.replace(PROCESS_STEP, "", 1)
+    for current, previous in MAIN_RENAMES:
+        assert system.count(current) == 1
+        system = system.replace(current, previous, 1)
+    return system
+
+
 def _pre_302(system: str) -> str:
     assert system.count(CURRENT_READER) == 1
     return system.replace(CURRENT_READER, PRE_302_READER, 1)
@@ -230,12 +256,12 @@ def test_shared_reason_qualifiers_change_only_the_exact_instruction(
         assert "Preserve caveats and distinguish announced plans from achieved outcomes" in system
     # Golden hashes captured from the exact pre-clarification source and same synthetic inputs.
     baseline = deepcopy(messages)
-    baseline[0]["content"] = _pre_302(_pre_303(system)).replace(REASON_QUALIFIERS, "", 1)
+    baseline[0]["content"] = _pre_302(_pre_303(_pre_127(system))).replace(REASON_QUALIFIERS, "", 1)
     assert review_prompt_hash(baseline) == baseline_hash
     assert review_prompt_hash(messages) != baseline_hash
     assert messages[1]["content"].encode() == baseline[1]["content"].encode()
     qualified = deepcopy(messages)
-    qualified[0]["content"] = _pre_302(_pre_303(system))
+    qualified[0]["content"] = _pre_302(_pre_303(_pre_127(system)))
     current_bytes = json.dumps(qualified, sort_keys=True).encode()
     baseline_bytes = json.dumps(baseline, sort_keys=True).encode()
     assert len(current_bytes) - len(baseline_bytes) == 287
