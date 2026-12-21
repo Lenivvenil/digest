@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Align typography in the RSS quotation of a delivered investigation target. A model
+  quotation that differs from the source title or excerpt only by U+2010, U+2011 or
+  a nonbreaking space now records the exact source slice and passes revalidation,
+  as ordinary narratives already did; changed words are still rejected. The
+  delivered card field and full-source passages keep literal matching. Refs #304.
 - Leave out entries dated more than 24 hours after the checking instant. Collection
   records the reason `future` and saved-candidate review `future_publication`, apart
   from age; the legacy collector skips such entries without caching them and its

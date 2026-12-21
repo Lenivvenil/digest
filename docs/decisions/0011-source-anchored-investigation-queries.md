@@ -343,3 +343,19 @@ that a particular retained real-page failure had one of these causes and not the
 positive useful-counter-evidence acceptance gate. Existing immutable snapshots
 remain unchanged; future ordinary diagnostics may narrow a failure family but
 cannot by themselves recover a discarded historical DOM or prove content fidelity.
+
+## RSS quotation alignment for delivered targets (#304, 2026-12-21)
+
+The original-source quotation of a delivered target used plain substring matching,
+while ordinary narratives already used `canonical_evidence_quote`. On 2026-12-16 a
+model quotation with U+2011 for the source's hyphen failed as
+`NarrativeQuoteMismatch`. For RSS evidence the delivered branch now uses the same
+one-to-one alignment of U+2010, U+2011 and nonbreaking spaces and records the exact
+title or excerpt slice, never the model's spelling, so the later
+`_validate_delivered_narrative` literal check passes on source text. A changed word
+or other punctuation is still rejected. The delivered card's canonical field and
+full-source passages keep literal matching: typography repair still cannot
+establish the binding to a delivered card. The rare counterargument output is not
+attributed to typography; it needs separate per-stage measurement on runtime
+diagnostics.
+
