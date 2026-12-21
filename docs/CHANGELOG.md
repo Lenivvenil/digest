@@ -10,6 +10,9 @@
   first observation still come first, and priority still never orders categories.
   Packet membership and request hashes change from the first run after rollout.
   Refs #309.
+- Record the owner's decision that the repository is a personal project, public for
+  reading only, with no license grant, support, private vulnerability-reporting
+  channel or release commitments. Closes the public-readiness track in #148.
 - Name opened investigations, inquiries, reviews, complaints and legal proceedings as
   process steps that cannot be the positive basis of a humane closer, while an
   accurate main card about them stays possible. The closing rubric now calls the
