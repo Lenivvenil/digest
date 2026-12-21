@@ -8,6 +8,13 @@
   declares `license = "MIT"` and ships LICENSE with the third-party notices. Help
   stays best-effort through public issues, with no support or release commitments.
   Refs #148.
+- Weight effective priority within a category instead of using it as a strict order.
+  Coeval sources of one category, and the protected oldest pick, now take a
+  date-seeded turn where each source holds as many tickets as its priority, so a
+  top-priority source no longer takes its category's place every day. Head time and
+  first observation still come first, and priority still never orders categories.
+  Packet membership and request hashes change from the first run after rollout.
+  Refs #309.
 - Record the owner's decision that the repository is a personal project, public for
   reading only, with no license grant, support, private vulnerability-reporting
   channel or release commitments. Closes the public-readiness track in #148.

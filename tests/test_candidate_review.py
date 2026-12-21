@@ -160,7 +160,7 @@ def test_packet_diversity_and_priority_are_scheduling_preferences() -> None:
 
 
 @pytest.mark.parametrize("bank_category", ["Banking", "000 Banking"])
-def test_coeval_priority_takes_the_protected_place_and_categories_share_the_rest(bank_category: str) -> None:
+def test_coeval_priority_is_weighted_and_categories_share_the_places(bank_category: str) -> None:
     config = fixture_config()
     config.sources = [
         SourceConfig(f"Art {index:02}", f"https://a{index}.example/feed", f"A{index:02}", True, priority=3)
@@ -175,8 +175,8 @@ def test_coeval_priority_takes_the_protected_place_and_categories_share_the_rest
     progress = merge_candidates(CandidateProgress(), articles, config, {}, {"Bank": 5}, NOW)
     packet = plan_packet(progress, config, NOW)
     assert packet is not None and len(packet.articles) == 20
-    # The higher effective priority wins the protected oldest place; the category name does not.
-    assert packet.articles[0].source == "Bank" and packet.priorities["Bank"] == 5
+    # Effective priority weights the protected place by date; it no longer wins it outright (#309).
+    assert packet.priorities["Bank"] == 5 and "Bank" in {article.source for article in packet.articles}
     # The other 19 places go to 19 different categories, one source each.
     assert len({article.category for article in packet.articles}) == 20
     assert build_evidence_bundle(packet_articles(packet), config.review) == packet.evidence
@@ -1231,3 +1231,47 @@ def test_same_progress_and_date_plan_the_same_packet() -> None:
     later = plan_packet(progress, config, NOW + timedelta(hours=6))
     assert first is not None and later is not None
     assert first.evidence.bundle_id == later.evidence.bundle_id
+
+
+def _weighted_counts(priorities: dict[str, int], days: int = 60, places: int = 2) -> dict[str, int]:
+    config = fixture_config()
+    config.review.max_evidence_articles = places
+    config.sources = [
+        SourceConfig(name, f"https://{name.lower()}.example/feed", "tech", True, priority=priority)
+        for name, priority in priorities.items()
+    ]
+    counts = dict.fromkeys(priorities, 0)
+    for day in range(days):
+        instant = NOW + timedelta(days=day)
+        articles = {
+            "tech": [
+                Article(f"{name} {day}", f"https://{name.lower()}.example/{day}", "Evidence", name, "tech", instant)
+                for name in priorities
+            ]
+        }
+        packet = plan_packet(merge_candidates(CandidateProgress(), articles, config, {}, now=instant), config, instant)
+        assert packet is not None and len(packet.articles) == places
+        for article in packet.articles:
+            counts[article.source] += 1
+    return counts
+
+
+def test_priority_within_a_category_is_a_weight_not_a_strict_order() -> None:
+    counts = _weighted_counts({"Top": 5, "High": 4, "MidA": 3, "MidB": 3, "Low": 1})
+    # Under strict priority the three lower sources never entered a coeval two-place packet.
+    assert all(count >= 1 for count in counts.values())
+    assert counts["Top"] > counts["MidA"] > counts["Low"] or counts["Top"] > counts["MidB"] > counts["Low"]
+    assert counts["Top"] > counts["Low"]
+
+
+def test_equal_priorities_share_coeval_places_by_date() -> None:
+    counts = _weighted_counts({name: 3 for name in ("A", "B", "C", "D", "E")})
+    mean = sum(counts.values()) / len(counts)
+    assert all(1 <= count <= 2 * mean for count in counts.values())
+
+
+def test_weighted_turns_do_not_depend_on_source_names() -> None:
+    forward = _weighted_counts({"Aa": 5, "Bb": 1}, days=30, places=1)
+    renamed = _weighted_counts({"Zz": 5, "Yy": 1}, days=30, places=1)
+    assert sorted(forward.values()) != [0, 30] and sorted(renamed.values()) != [0, 30]
+    assert forward["Aa"] > forward["Bb"] and renamed["Zz"] > renamed["Yy"]

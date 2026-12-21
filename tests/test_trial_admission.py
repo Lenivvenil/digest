@@ -215,7 +215,7 @@ def test_oldest_retry_closer_and_admitted_trials_all_remain_protected(tmp_path: 
     assert packet.articles[:2] == baseline.articles[:2]
 
 
-def test_age_only_source_rounds_use_priority_without_publication_bias() -> None:
+def test_age_only_source_rounds_use_age_without_publication_bias() -> None:
     config, progress, bindings = _population(8, 0, 5)
     sources = [SourceConfig(name, f"https://{name}.example/feed", "banking", True, priority=priority, trial=True)
                for name, priority in [("Beta", 3), ("Alpha", 4), ("High", 5)]]
@@ -223,10 +223,11 @@ def test_age_only_source_rounds_use_priority_without_publication_bias() -> None:
         _add(progress, source, f"Fresh {source.name}", 20, published=NOW + timedelta(minutes=20))
     config.sources.extend(sources)
     bindings |= frozenset((s.name, s.url, s.category) for s in sources)
-    for source in sources:
-        _add(progress, source, f"{source.name} old", 10)  # Older than the competing fresh professional heads.
-        _add(progress, source, f"{source.name} fresh", 31, published=NOW + timedelta(minutes=31))
-        _add(progress, source, f"{source.name} future", 32, published=NOW + timedelta(days=10))
+    # Observation age, not priority or source name, orders coeval trial sources (#309).
+    for offset, source in enumerate(reversed(sources)):
+        _add(progress, source, f"{source.name} old", 10 + offset)  # Older than the competing fresh heads.
+        _add(progress, source, f"{source.name} fresh", 31 + 2 * offset, published=NOW + timedelta(minutes=31))
+        _add(progress, source, f"{source.name} future", 32 + 2 * offset, published=NOW + timedelta(days=10))
     config.adaptive.trial_slots = 4
     assert all(item.source.startswith("Professional") for item in _packet(progress, config).articles)
     assert _titles(_packet(progress, config, bindings)) == [

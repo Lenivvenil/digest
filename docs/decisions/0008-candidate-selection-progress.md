@@ -510,3 +510,24 @@ eligibility policy changes; the passing of time alone does not restore it. Wheth
 registration for an upcoming event is news at all is an editorial question outside
 this bound.
 
+## Priority as a weight within a category (#309, 2026-12-21)
+
+After category-fair admission, coeval sources inside one category were still ordered
+strictly by effective priority, so with about five sources and two places per
+category the same top sources took the places every day. Inside a category, and for
+the protected oldest pick, the priority-then-rotation tie is replaced by one
+date-seeded weighted turn: a source holds as many tickets as its effective priority,
+each ticket is a hash of the UTC planning date, category, source and ticket number,
+and the source's smallest ticket competes. The chance of coming first is
+proportional to priority, nothing is persisted, and priority 1 keeps the plain
+rotation. Head time and first observation still come first, so an older head still
+precedes a fresher higher-priority one, and priority still never orders categories.
+
+In a synthetic run of 60 dates with one category, five coeval sources at priorities
+5, 4, 3, 3 and 1, and two places, the sources were admitted 33, 29, 26, 21 and 11
+times; under strict priority the lower three were never admitted. A priority-1
+source can wait several weeks; that is the weight working as designed. Packet
+membership and request hashes change from the first run after rollout. Persisted
+least-recently-served rotation and spreading reserved retries by category remain
+undone until runtime admission logs show a category starved on consecutive runs.
+

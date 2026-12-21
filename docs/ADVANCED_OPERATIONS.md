@@ -61,7 +61,9 @@ omissions remain unfinished. Policy exclusions, duplicates and editorial not-sel
 retain distinct evidence.
 
 The protected first-unseen opportunity uses original identity observation age,
-then priority and a date-seeded rotation in place of the source-name tie, and skips
+then a date-seeded turn weighted by effective priority
+([#309](decisions/0008-candidate-selection-progress.md#priority-as-a-weight-within-a-category-309-2026-12-21)),
+and skips
 evidence that cannot fit. Technical retries and the remaining fresh/age source turns
 follow within the same packet, with each free place going to the least-served
 category ([#309](decisions/0008-candidate-selection-progress.md#category-fair-admission-309-2026-12-20)). At a one-item cap this deliberately favors age over freshness; a larger
