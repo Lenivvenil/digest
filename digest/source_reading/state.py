@@ -17,7 +17,7 @@ from digest.radar.collector import Article, article_hash
 from digest.reading_brief_tokens import ESTIMATOR_VERSION, GPT_HASH
 
 VERSION = 1
-PROMPT_VERSION = "source-passages-v4"
+PROMPT_VERSION = "source-passages-v5"
 _HASH = re.compile(r"[0-9a-f]{64}")
 _ARTICLE_HASH = re.compile(r"[0-9a-f]{32}")
 

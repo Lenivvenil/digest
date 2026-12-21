@@ -64,13 +64,13 @@ GENERATION_SECONDS = 120.0
 MIN_GENERATION_SECONDS = 30.0
 DEADLINE_MARGIN_SECONDS = 0.25
 TEMPERATURE = 0.1
-_SYSTEM = """Write a concise, source-attributed factual English reading brief for a technology architect.
-Explain a concrete mechanism, result or tradeoff supported by the supplied passages.
-reading_angle.text is the publication brief, not a place for your own architectural interpretation.
+_SYSTEM = """Write a concise, source-attributed factual English reading brief of the supplied source.
+Explain a concrete finding, event, mechanism, result or tradeoff supported by the supplied passages.
+reading_angle.text is the publication brief, not a place for your own interpretation or the reader's presumed interests.
 Every factual clause, including its technical terminology, scope, certainty and comparisons, must
 be supported by the cited passages. Do not add unstated mechanisms, causal explanations, exclusivity
 or exclusions. Describing one route or capability does not establish that alternatives are
-unavailable. Preserve distinctions between related technical concepts rather than substituting a
+unavailable. Preserve distinctions between related concepts rather than substituting a
 stronger claim. Attribute reported results and assurances to their source. When an important detail
 is unspecified, omit it or identify that uncertainty; do not fill it with domain knowledge.
 State the finding itself, not generic advice about what to read, an unqualified topic

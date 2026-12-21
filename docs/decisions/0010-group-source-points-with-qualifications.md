@@ -202,3 +202,20 @@ Candidate-bound full-source acquisition, page reading, qualification retention,
 technical handoffs and reconciliation remain supported. Source reading stays optional
 and disabled by default; no prompt, persisted schema, runtime activation or semantic
 acceptance changes. Reconciliation's own authority migration is recorded in ADR0009.
+
+## Reader-neutral brief prompt — 2026-12-21 (#302)
+
+The owner chose on 2026-12-21 to remove the fixed "technology architect" reader from
+the factual brief prompt. `source-passages-v5` asks for a brief of the supplied
+source, explains a concrete finding, event, mechanism, result or tradeoff, and keeps
+`reading_angle.text` free of the model's own interpretation and of presumed reader
+interests. Every citation, qualification, contradiction and abstention rule is
+unchanged. The prompt takes no configuration, so a later `editorial_context` edit
+cannot invalidate saved pages.
+
+Saved v1 to v4 states are not reused or rewritten. A reading state or frozen handoff
+still in progress at upgrade is held as a technical evidence integrity failure, as
+for any earlier version change, so activation belongs in a quiet window. As required
+above, v5 still needs review and finite real-source acceptance before source reading
+is enabled with it; this change adds no such evidence.
+

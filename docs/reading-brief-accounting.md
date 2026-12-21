@@ -4,7 +4,8 @@ Gemini 3.8 Flash retains its exact `countTokens` preflight, including the comple
 system prompt and source messages. Counting consumes the shared request budget.
 Groq `openai/gpt-oss-120b` uses the optional offline estimate below. Other profiles,
 including Qwen, remain pending until their current tokenizer/framing is verified.
-The factual `source-passages-v4` prompt is unchanged.
+The factual prompt is `source-passages-v5` since #302, which removed the fixed reader
+role; the v4 counts below are historical calibration and slightly differ for v5.
 
 ## Optional offline tokenizer preparation
 
