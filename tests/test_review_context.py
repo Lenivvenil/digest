@@ -45,6 +45,20 @@ CURRENT_READER = (
 )
 
 
+# Event-invitation rule added by #303; removed only to rebuild historical prompt bytes.
+EVENT_INVITATION = (
+    "An invitation to register for, sign up to or attend an upcoming webinar, conference or other "
+    "event is a promised discussion, not news, whatever its publication date and even on the day of the event; "
+    "select it only when the supplied text itself reports a concrete development, finding or decision. "
+)
+LATER_EFFECT = ", including a decision or rule published now that takes effect later;"
+
+
+def _pre_303(system: str) -> str:
+    assert system.count(EVENT_INVITATION) == 1 and system.count(LATER_EFFECT) == 1
+    return system.replace(EVENT_INVITATION, "", 1).replace(LATER_EFFECT, ";", 1)
+
+
 def _pre_302(system: str) -> str:
     assert system.count(CURRENT_READER) == 1
     return system.replace(CURRENT_READER, PRE_302_READER, 1)
@@ -163,6 +177,9 @@ def test_prompt_preserves_fidelity_uncertainty_and_capacity_boundaries() -> None
     assert "First identify substantive supplied information" in system["content"]
     assert "A relevant question or promised discussion alone is insufficient" in system["content"]
     assert "Concrete future announcements remain eligible" in system["content"]
+    assert system["content"].count(EVENT_INVITATION) == 1
+    assert "A relevant question or promised discussion alone is insufficient. " + EVENT_INVITATION in system["content"]
+    assert "takes effect later; distinguish attributed claims and plans" in system["content"]
     assert "distinguish attributed claims and plans from achieved outcomes" in system["content"]
     assert "All otherwise useful items beyond the detail budget MUST be deferred" in system["content"]
     assert "Use not_selected, not deferred, for insufficient substance or relevance" in system["content"]
@@ -213,12 +230,12 @@ def test_shared_reason_qualifiers_change_only_the_exact_instruction(
         assert "Preserve caveats and distinguish announced plans from achieved outcomes" in system
     # Golden hashes captured from the exact pre-clarification source and same synthetic inputs.
     baseline = deepcopy(messages)
-    baseline[0]["content"] = _pre_302(system).replace(REASON_QUALIFIERS, "", 1)
+    baseline[0]["content"] = _pre_302(_pre_303(system)).replace(REASON_QUALIFIERS, "", 1)
     assert review_prompt_hash(baseline) == baseline_hash
     assert review_prompt_hash(messages) != baseline_hash
     assert messages[1]["content"].encode() == baseline[1]["content"].encode()
     qualified = deepcopy(messages)
-    qualified[0]["content"] = _pre_302(system)
+    qualified[0]["content"] = _pre_302(_pre_303(system))
     current_bytes = json.dumps(qualified, sort_keys=True).encode()
     baseline_bytes = json.dumps(baseline, sort_keys=True).encode()
     assert len(current_bytes) - len(baseline_bytes) == 287
@@ -318,7 +335,7 @@ async def test_saved_old_prompt_remains_readable_and_is_not_relabelled_on_resume
         original = original_result.report
     current_messages = _messages(config)
     old_messages = deepcopy(current_messages)
-    old_messages[0]["content"] = _pre_302(old_messages[0]["content"]).replace(REASON_QUALIFIERS, "", 1)
+    old_messages[0]["content"] = _pre_302(_pre_303(old_messages[0]["content"])).replace(REASON_QUALIFIERS, "", 1)
     old_hash = review_prompt_hash(old_messages)
     assert old_hash == "4beffbec078bc70d5db4ac19307d09da3b37eed715287984f3c785d53ea291e9"
     assert review_prompt_hash(current_messages) != old_hash
