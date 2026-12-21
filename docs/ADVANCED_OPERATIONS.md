@@ -74,7 +74,7 @@ defer only its final ordinary backfill item while preserving the first unseen
 opportunity and reserved technical retries. The deferred item stays pending.
 Count and character limits do not increase, and no fit means no substitution.
 An already admitted approved occurrence leaves the packet unchanged. This can
-postpone a professional item and does not promise a suitable positive story;
+postpone a main item and does not promise a suitable positive story;
 see [the bounded admission decision](decisions/0014-optional-humane-closing-item.md#bounded-closing-source-opportunity).
 
 ## Independent comparison and resume

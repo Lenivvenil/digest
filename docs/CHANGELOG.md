@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Name opened investigations, inquiries, reviews, complaints and legal proceedings as
+  process steps that cannot be the positive basis of a humane closer, while an
+  accurate main card about them stays possible. The closing rubric now calls the
+  other cards main cards rather than professional ones. Only the enabled closing
+  prompt hash changes; schema, captures and validation are unchanged. Refs #127.
 - Treat invitations to register for or attend an upcoming webinar, conference or other
   event as a promised discussion, not news, in the review prompt, whatever the
   publication date and even on the event day, unless the supplied text reports a

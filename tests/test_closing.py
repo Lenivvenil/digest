@@ -551,6 +551,10 @@ def test_disabled_wire_shape_is_stable_with_the_current_shared_prompt(tmp_path: 
     assert "identify the evidenced positive basis" in rubric
     assert "The quote must support that basis" in rubric
     assert "routine administrative step alone is insufficient" in rubric
+    assert "An opened investigation, inquiry, review, complaint or legal proceeding is a process step" in rubric
+    assert "Such an item may still be an accurate main card that states only what was opened." in rubric
+    assert "Keep main cards in selections" in rubric and "outside the main agenda" in rubric
+    assert "professional" not in rubric[rubric.index("Closing contract v2") :]
     assert "Wonder and community connection need not identify a beneficiary or measured result" in rubric
     assert "Announcements remain eligible" in rubric
     assert "null means no suitable story in this packet" in rubric
@@ -629,6 +633,43 @@ async def test_explicit_abstention_is_persisted_without_inventing_a_story(
     assert decision == ClosingDecision("unavailable", "no_suitable_item_in_packet")
     save_closing(decision, report, tmp_path)
     assert load_closing(report, tmp_path) == decision
+
+
+@pytest.mark.asyncio
+async def test_opened_investigation_stays_an_accurate_main_card_and_not_a_closer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#127: a source that reports only an opened investigation is not a humane resolution."""
+    execution = ModelExecution()
+    config, articles = population()
+    articles["Society"][0] = Article(
+        "Police open investigation into council housing repairs",
+        "https://example.com/investigation",
+        "Police said they had opened an investigation; no findings or outcome were reported.",
+        "Community",
+        "Society",
+        NOW,
+    )
+    reason = "Police opened an investigation; the source reports no findings or outcome."
+
+    def answer(role: object, messages: list[dict[str, str]], *args: object, **kwargs: object) -> tuple[str, dict]:
+        assert "An opened investigation, inquiry, review" in messages[0]["content"]
+        raw = json.loads(response(messages, {"schema_version": 2, "selection": None}))
+        for selection in raw["selections"]:
+            if "investigation" in selection["quote"]:
+                selection["reason"] = reason
+        return json.dumps(raw), {}
+
+    monkeypatch.setattr("digest.application.review.complete", AsyncMock(side_effect=answer))
+    result = await run_primary_review(articles, config, execution=execution)
+    packet = plan_packet(merge_candidates(CandidateProgress(), articles, config, {}, now=NOW), config, NOW)
+    assert packet is not None
+    assert decide_closing(result, packet, config.closing, config.sources) == ClosingDecision(
+        "unavailable", "no_suitable_item_in_packet"
+    )
+    investigation = next(item for item in result.selections if "investigation" in item.quote)
+    assert investigation.reason == reason
+    # Offline evidence covers the contract path only; it cannot show a model declines the closer.
 
 
 @pytest.mark.asyncio
