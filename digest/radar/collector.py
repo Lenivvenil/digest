@@ -21,6 +21,7 @@ from digest.adapters.http.public_fetch import PublicResponse, UnsafePublicURL, f
 from digest.config import Config
 from digest.domain.catalog.articles import Article as Article
 from digest.domain.catalog.articles import article_hash as article_hash
+from digest.domain.catalog.articles import is_future_dated
 from digest.domain.catalog.sources import SourceConfig
 from digest.filters import is_blocked
 
@@ -74,7 +75,7 @@ class CandidateObservation:
     article: Article
     identity: str
     effective_priority: int
-    exclusion_reasons: tuple[Literal["age", "blocklist", "seen_cache"], ...]
+    exclusion_reasons: tuple[Literal["age", "future", "blocklist", "seen_cache"], ...]
     repeated_of: int | None = None
     source_names: tuple[str, ...] = ()
 
@@ -119,9 +120,11 @@ def _capture_candidates(
         cutoff = now - timedelta(hours=source.recency_hours)
         for article in articles or []:
             identity = article_hash(article.title, article.link)
-            reasons: list[Literal["age", "blocklist", "seen_cache"]] = []
+            reasons: list[Literal["age", "future", "blocklist", "seen_cache"]] = []
             if not _is_recent(article, cutoff):
                 reasons.append("age")
+            if is_future_dated(article.pub_date, now):
+                reasons.append("future")
             if is_blocked(article.title, blocklist) or is_blocked(article.description, blocklist):
                 reasons.append("blocklist")
             if identity in cache:
@@ -216,6 +219,35 @@ def _prune_cache(cache: dict[str, str]) -> dict[str, str]:
 def _parse_feed_bytes(raw: bytes, url: str) -> feedparser.FeedParserDict:
     """Parse raw feed bytes with feedparser."""
     return feedparser.parse(raw, response_headers={"content-location": url})
+
+
+def _allocation_candidates(
+    raw_articles: list[Article],
+    cutoff: datetime,
+    now: datetime,
+    blocklist: list[str],
+    cache: dict[str, str],
+    drops: dict[str, int],
+) -> list[tuple[str, Article]]:
+    """Recent, current, unblocked and uncached articles of one source, counting drops."""
+    eligible: list[tuple[str, Article]] = []
+    for article in raw_articles:
+        if not _is_recent(article, cutoff):
+            continue
+        if is_future_dated(article.pub_date, now):
+            logger.debug("Skipping future-dated article: %s", article.title)
+            drops["future"] += 1
+            continue
+        if is_blocked(article.title, blocklist) or is_blocked(article.description, blocklist):
+            logger.debug("Blocked article (blocklist): %s", article.title)
+            drops["blocklist"] += 1
+            continue
+        h = article_hash(article.title, article.link)
+        if h in cache:
+            logger.debug("Skipping cached article: %s", article.title)
+            continue
+        eligible.append((h, article))
+    return eligible
 
 
 def _is_recent(article: Article, cutoff: datetime) -> bool:
@@ -518,7 +550,7 @@ async def collect(
 
     # Pre-compute eligible articles per source in descending priority order
     source_eligible: list[tuple[SourceConfig, list[tuple[str, Article]]]] = []
-    blocked_total = 0
+    drops = {"blocklist": 0, "future": 0}
     for source, raw_articles in sorted(
         zip(config.enabled_sources, results, strict=True),
         key=lambda x: x[0].priority,
@@ -526,21 +558,8 @@ async def collect(
     ):
         if raw_articles is None:
             continue
-        source_cutoff = now - timedelta(hours=source.recency_hours)
-        eligible: list[tuple[str, Article]] = []
-        for article in raw_articles:
-            if not _is_recent(article, source_cutoff):
-                continue
-            if is_blocked(article.title, blocklist) or is_blocked(article.description, blocklist):
-                logger.debug("Blocked article (blocklist): %s", article.title)
-                blocked_total += 1
-                continue
-            h = article_hash(article.title, article.link)
-            if h in cache:
-                logger.debug("Skipping cached article: %s", article.title)
-                continue
-            eligible.append((h, article))
-        source_eligible.append((source, eligible))
+        cutoff = now - timedelta(hours=source.recency_hours)
+        source_eligible.append((source, _allocation_candidates(raw_articles, cutoff, now, blocklist, cache, drops)))
 
     per_source_taken: dict[str, int] = {s.name: 0 for s, _ in source_eligible}
 
@@ -581,9 +600,11 @@ async def collect(
             per_source_taken[source.name] = taken
 
     logger.info(
-        "Collected %d new articles across %d categories; blocklist left out %d recent articles",
+        "Collected %d new articles across %d categories; blocklist left out %d recent articles; "
+        "%d articles dated in the future",
         total_collected,
         len(grouped),
-        blocked_total,
+        drops["blocklist"],
+        drops["future"],
     )
     return grouped, cache

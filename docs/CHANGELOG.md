@@ -3,6 +3,13 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Leave out entries dated more than 24 hours after the checking instant. Collection
+  records the reason `future` and saved-candidate review `future_publication`, apart
+  from age; the legacy collector skips such entries without caching them and its
+  summary log counts them. The allowance is part of the eligibility policy, so the
+  first review after upgrade rechecks saved exclusions once. A packet planned before
+  upgrade that holds such an entry is no longer eligible at native import that day.
+  The webinar-registration rule stays an editorial question. Refs #303.
 - Remove the fixed "technology architect" reader from the factual reading-brief
   prompt. `source-passages-v5` asks for a brief of the supplied source and keeps the
   model's interpretation and presumed reader interests out of it; citation,

@@ -77,7 +77,10 @@ def bound_snapshot(
         articles.setdefault(card.category, []).append(
             Article(card.title, card.link, "Raw evidence.", card.source, card.category, published)
         )
-    packet = plan_packet(merge_candidates(CandidateProgress(), articles, config, {}, now=NOW), config, NOW)
+    # Plan no earlier than the card date: an entry dated beyond the future-publication
+    # tolerance is not admitted (#303); these fixtures use the date to pick the edition day.
+    instant = max(NOW, published)
+    packet = plan_packet(merge_candidates(CandidateProgress(), articles, config, {}, now=instant), config, instant)
     assert packet is not None and len(packet.articles) == len(cards)
     by_id = {article_hash(card.title, card.link): card for card in cards}
     selections = [
