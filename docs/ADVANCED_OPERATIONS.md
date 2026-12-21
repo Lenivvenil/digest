@@ -32,6 +32,18 @@ is reserved for otherwise useful items exceeding the detail budget; insufficient
 substance or relevance is an editorial `not_selected` judgment about the supplied
 metadata, not the unread full article.
 
+The instruction names no fixed reader role. Relevance means relevance to the
+reader's configured interests in any field, including culture, art and society, and
+an item does not need a link to technology, business or the reader's work. An
+engineering or professional item is judged by the concrete decision, constraint or
+condition its evidence supports, not by a general claim of usefulness. Configured
+priorities come from `review.editorial_context`; the legacy summarizer appends the
+same text to its role. This [#302](https://github.com/Lenivvenil/digest/issues/302)
+change alters review prompt identity in the same way as the shared reason-qualifier
+instruction below: old-prompt slots are not reused, and a candidate packet planned
+before the change but answered after it fails closed as a changed review contract,
+as an `editorial_context` edit already does. The reading-brief prompt is unchanged.
+
 These are model instructions, not semantic guarantees enforced by quote validation.
 The [#55 clarification](https://github.com/Lenivvenil/digest/issues/55) is prospective;
 generated quality remains unverified until a new ordinary output is inspected.

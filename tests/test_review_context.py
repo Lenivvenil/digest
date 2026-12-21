@@ -28,6 +28,27 @@ REASON_QUALIFIERS = (
     "supplied evidence; omit a claim if it cannot fit without meaning-changing qualifiers. "
 )
 
+# Reader framing replaced by #302; used only to rebuild historical prompt bytes.
+PRE_302_READER = (
+    "Independently select useful news for a technology architect across the reader's configured subject areas. "
+    "configured_category_interests lists enabled source categories represented in this packet, not a complete "
+    "reader profile. Missing configured context is not negative evidence. Consider practical, operational and "
+    "business relevance as well as direct architecture relevance. "
+)
+CURRENT_READER = (
+    "Independently select news worth the reader's attention across the reader's configured subject areas. "
+    "configured_category_interests lists enabled source categories represented in this packet, not a complete "
+    "reader profile. Missing configured context is not negative evidence. Relevance means relevance to the "
+    "reader's interests as configured, in any field, including culture, art and society; an item does not need "
+    "a link to technology, business or the reader's work. Judge an engineering or professional item by the "
+    "concrete decision, constraint or condition the evidence supports, not by a general claim of usefulness. "
+)
+
+
+def _pre_302(system: str) -> str:
+    assert system.count(CURRENT_READER) == 1
+    return system.replace(CURRENT_READER, PRE_302_READER, 1)
+
 
 def _sources(config: Config) -> None:
     config.sources = [
@@ -131,8 +152,9 @@ def test_prompt_preserves_fidelity_uncertainty_and_capacity_boundaries() -> None
     config = fixture_config()
     config.review.max_selections = 2
     system, task = _messages(config)
-    assert "technology architect" in system["content"]
-    assert "business relevance" in system["content"]
+    assert "architect" not in system["content"].lower()
+    assert "does not need a link to technology, business or the reader's work" in system["content"]
+    assert "not by a general claim of usefulness" in system["content"]
     assert "explicitly conditional" in system["content"]
     assert "A matching quote does not substantiate other claims" in system["content"]
     assert "do not infer that the full article" in system["content"]
@@ -191,11 +213,13 @@ def test_shared_reason_qualifiers_change_only_the_exact_instruction(
         assert "Preserve caveats and distinguish announced plans from achieved outcomes" in system
     # Golden hashes captured from the exact pre-clarification source and same synthetic inputs.
     baseline = deepcopy(messages)
-    baseline[0]["content"] = system.replace(REASON_QUALIFIERS, "", 1)
+    baseline[0]["content"] = _pre_302(system).replace(REASON_QUALIFIERS, "", 1)
     assert review_prompt_hash(baseline) == baseline_hash
     assert review_prompt_hash(messages) != baseline_hash
     assert messages[1]["content"].encode() == baseline[1]["content"].encode()
-    current_bytes = json.dumps(messages, sort_keys=True).encode()
+    qualified = deepcopy(messages)
+    qualified[0]["content"] = _pre_302(system)
+    current_bytes = json.dumps(qualified, sort_keys=True).encode()
     baseline_bytes = json.dumps(baseline, sort_keys=True).encode()
     assert len(current_bytes) - len(baseline_bytes) == 287
 
@@ -294,7 +318,7 @@ async def test_saved_old_prompt_remains_readable_and_is_not_relabelled_on_resume
         original = original_result.report
     current_messages = _messages(config)
     old_messages = deepcopy(current_messages)
-    old_messages[0]["content"] = old_messages[0]["content"].replace(REASON_QUALIFIERS, "", 1)
+    old_messages[0]["content"] = _pre_302(old_messages[0]["content"]).replace(REASON_QUALIFIERS, "", 1)
     old_hash = review_prompt_hash(old_messages)
     assert old_hash == "4beffbec078bc70d5db4ac19307d09da3b37eed715287984f3c785d53ea291e9"
     assert review_prompt_hash(current_messages) != old_hash
@@ -322,3 +346,31 @@ async def test_saved_old_prompt_remains_readable_and_is_not_relabelled_on_resume
     assert all(call.args[1] == current_messages for call in complete.call_args_list)
     assert path.read_bytes() == before
     assert [asdict(review) for review in cached] == [asdict(review) for review in old.reviews]
+
+
+def test_review_prompt_admits_any_configured_field_without_a_technology_link() -> None:
+    config = fixture_config()
+    config.review.editorial_context = "Culture and art, including counterculture, alongside engineering."
+    article = Article(
+        "Museum reopens its restored Bosch triptych",
+        "https://example.com/art",
+        "The museum says the restoration took four years.",
+        "Arts Desk",
+        "Culture",
+        None,
+    )
+    bundle = build_evidence_bundle({"Culture": [article]}, config.review)
+    source = SourceConfig("Arts Desk", "https://example.com/feed", "Culture", True)
+    for context in ("", config.review.editorial_context):
+        config.review.editorial_context = context
+        system, task = build_review_messages(bundle, config.review, "en", sources=[source])
+        content = json.loads(task["content"])
+        assert "architect" not in system["content"].lower()
+        assert "in any field, including culture, art and society" in system["content"]
+        assert "does not need a link to technology, business or the reader's work" in system["content"]
+        assert "Consider every supplied item for substance and relevance" in system["content"]
+        assert "exactly one entry for EVERY supplied evidence_id" in system["content"]
+        assert [item["evidence_id"] for item in content["evidence"]["items"]] == [bundle.items[0].evidence_id]
+        assert content["configured_category_interests"] == ["Culture"]
+        assert content.get("operator_editorial_context", "") == context
+    assert "Do not require a link to technology, business or any single field" in system["content"]

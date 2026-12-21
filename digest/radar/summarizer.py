@@ -46,8 +46,8 @@ PROMPT_TEMPLATES: dict[str, dict[str, str]] = {
     "ru": {
         "header": "Дайджест сегодня содержит {total} статей по {categories} категориям.",
         "role": (
-            "Ты — аналитик, который готовит ежедневный дайджест новостей "
-            "для Technology Architect в крупном банке."
+            "Ты аналитик, который готовит ежедневный дайджест новостей "
+            "для читателя с широким кругом интересов."
         ),
         "instructions_analytical": (
             "Сгруппируй новости по категориям. В каждой категории выбери 3-5 самых важных статей. "
@@ -175,7 +175,7 @@ PROMPT_TEMPLATES: dict[str, dict[str, str]] = {
         "header": "Today's digest contains {total} articles across {categories} categories.",
         "role": (
             "You are an analyst preparing a daily news digest "
-            "for a Technology Architect at a major bank."
+            "for a reader with broad interests."
         ),
         "instructions_analytical": (
             "Group news by category. Within each category pick 3-5 most important articles. "
@@ -308,7 +308,7 @@ PROMPT_TEMPLATES: dict[str, dict[str, str]] = {
 _PER_ARTICLE_INSTRUCTIONS: dict[str, str] = {
     "ru": (
         "Из списка статей ниже выбери самые важные и интересные для "
-        "Technology Architect в крупном банке. "
+        "читателя, в любой области. "
         "Для каждой выбранной статьи напиши саммари в 1-2 предложения. "
         "Не пересказывай заголовок — раскрой что нетривиального или неочевидного в этой новости, "
         "выяви неожиданный аспект или прямое практическое значение.\n"
@@ -320,7 +320,7 @@ _PER_ARTICLE_INSTRUCTIONS: dict[str, str] = {
     ),
     "en": (
         "From the articles below, pick the most important and interesting ones "
-        "for a Technology Architect at a major bank. "
+        "for the reader, in any field. "
         "For each picked article write a 1-2 sentence summary. "
         "Do not restate the headline — reveal the non-obvious angle, unexpected implication, "
         "or direct practical significance.\n"
@@ -383,6 +383,21 @@ def _parse_article_summaries(
     return result
 
 
+_READER_CONTEXT_LABEL: dict[str, str] = {
+    "ru": "Приоритеты читателя, заданные в конфигурации, не являются фактами о новостях: ",
+    "en": "Reader priorities from configuration, not facts about the news: ",
+}
+
+
+def _role(tmpl: dict[str, str], config: Config) -> str:
+    """Neutral role, followed by the operator's editorial context when configured."""
+    context = config.review.editorial_context
+    if not context:
+        return tmpl["role"]
+    lang = config.radar.language if config.radar.language in _READER_CONTEXT_LABEL else "ru"
+    return f"{tmpl['role']} {_READER_CONTEXT_LABEL[lang]}{context}"
+
+
 def build_per_article_prompt(
     all_articles: dict[str, list[Article]],
     config: Config,
@@ -391,7 +406,7 @@ def build_per_article_prompt(
     """Build LLM prompt that selects and summarizes top articles as JSON."""
     lang = config.radar.language
     tmpl = PROMPT_TEMPLATES.get(lang, PROMPT_TEMPLATES["ru"])
-    role = tmpl["role"]
+    role = _role(tmpl, config)
     instructions = _PER_ARTICLE_INSTRUCTIONS.get(
         lang, _PER_ARTICLE_INSTRUCTIONS["ru"],
     ).format(max_articles=max_articles)
@@ -422,7 +437,7 @@ def build_category_prompt(
     style = config.radar.summary_style
     tmpl = PROMPT_TEMPLATES.get(lang, PROMPT_TEMPLATES["ru"])
 
-    role = tmpl["role"]
+    role = _role(tmpl, config)
     instructions_key = f"instructions_category_{style}"
     if not config.radar.perspectives:
         no_persp_key = f"instructions_category_{style}_no_persp"
@@ -458,7 +473,7 @@ def build_trends_prompt(
     lang = config.radar.language
     tmpl = PROMPT_TEMPLATES.get(lang, PROMPT_TEMPLATES["ru"])
 
-    role = tmpl["role"]
+    role = _role(tmpl, config)
     instructions = tmpl["instructions_trends"]
 
     summaries_text = "\n\n".join(

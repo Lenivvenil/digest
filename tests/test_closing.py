@@ -534,8 +534,10 @@ def test_disabled_wire_shape_is_stable_with_the_current_shared_prompt(tmp_path: 
     )
     messages = build_review_messages(bundle, config.review, "en", sources=config.sources)
     prompt_hash = hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
-    # Independently captured after the unconditional shared reason-qualifier clarification.
-    assert prompt_hash == "390e0a66044fdbf25ddf3d13f407237a6a5b50177a0147e00559208bb082b46d"
+    # Captured after the reader-neutral framing (#302).
+    assert prompt_hash == "1c56a741dfe9483e6daff5a82377a1b391599060d5b5331fb20ffb26952ef349"
+    # Retain the shared reason-qualifier identity before #302 as explicitly non-current.
+    assert prompt_hash != "390e0a66044fdbf25ddf3d13f407237a6a5b50177a0147e00559208bb082b46d"
     # Retain the historical pre-v2 prompt identity as explicitly non-current.
     assert prompt_hash != "7f576740c5ffd6ed14660a4db80d87153add62028ff1de76e76cd5203b8f2505"
     assert hashlib.sha256(json.dumps(groq_review_response_format(), sort_keys=True).encode()).hexdigest() == (

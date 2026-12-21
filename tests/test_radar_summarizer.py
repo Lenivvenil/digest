@@ -27,6 +27,7 @@ from digest.radar.summarizer import (
     _cap_sentences,
     _parse_article_summaries,
     build_category_prompt,
+    build_per_article_prompt,
     build_trends_prompt,
     pick_top_articles,
     summarize_all,
@@ -579,3 +580,24 @@ class TestPickTopArticlesSentenceCap:
             result = await pick_top_articles(articles, config, max_articles=5, execution=execution)
 
         assert result[0].summary == "Это важно. Вот почему это так."
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_legacy_prompts_name_no_fixed_reader_role_and_carry_configured_priorities(language: str) -> None:
+    config = _make_config(language=language)
+    articles = {"Art": [_make_article(title="Museum reopens", category="Art")]}
+    prompts = [
+        build_category_prompt("Art", articles["Art"], config),
+        build_trends_prompt({"Art": "Museum reopens."}, config),
+        build_per_article_prompt(articles, config),
+    ]
+    for messages in prompts:
+        assert "architect" not in json.dumps(messages, ensure_ascii=False).lower()
+    config.review.editorial_context = "Culture and art matter as much as engineering."
+    for messages in (
+        build_category_prompt("Art", articles["Art"], config),
+        build_trends_prompt({"Art": "Museum reopens."}, config),
+        build_per_article_prompt(articles, config),
+    ):
+        system = messages[0]["content"]
+        assert system.endswith("Culture and art matter as much as engineering.")
