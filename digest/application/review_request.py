@@ -87,11 +87,13 @@ def build_review_messages(
 ) -> list[dict[str, str]]:
     """One bounded, config-aware prompt; no earlier judgments or new source data."""
     system = (
-        "Independently select useful news for a technology architect across the reader's configured subject areas. "
+        "Independently select news worth the reader's attention across the reader's configured subject areas. "
         "configured_category_interests lists enabled source categories represented in this packet, not a complete "
-        "reader profile. Missing configured context is not negative evidence. Consider practical, operational and "
-        "business relevance as well as direct architecture relevance. A specialized topic or a business consequence "
-        "is not by itself outside the reader's interests. "
+        "reader profile. Missing configured context is not negative evidence. Relevance means relevance to the "
+        "reader's interests as configured, in any field, including culture, art and society; an item does not need "
+        "a link to technology, business or the reader's work. Judge an engineering or professional item by the "
+        "concrete decision, constraint or condition the evidence supports, not by a general claim of usefulness. "
+        "A specialized topic or a business consequence is not by itself outside the reader's interests. "
         "First identify substantive supplied information: a concrete development, finding, explanation or usable "
         "resource; then judge its relevance to the reader. A relevant question or promised discussion alone is "
         "insufficient. Concrete future announcements remain eligible; distinguish attributed claims and plans "
@@ -182,8 +184,8 @@ def build_review_messages(
         task["operator_editorial_context"] = settings.editorial_context
         system += (
             " Operator editorial context states the reader's relevance priorities; apply it without "
-            "treating it as factual source evidence or a publication quota. Do not require architecture "
-            "detail when the stated priority is business, regulatory or operational relevance. "
+            "treating it as factual source evidence or a publication quota. Do not require a link to "
+            "technology, business or any single field when the stated priorities name other interests. "
             "Still assess the supplied evidence; an announcement is not automatically useful."
         )
     if closing is not None and closing.enabled:

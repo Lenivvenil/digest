@@ -3,6 +3,15 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Remove the fixed "technology architect" reader from the review and legacy summary
+  prompts. Review relevance now means the reader's configured interests in any field,
+  including culture, art and society, without requiring a link to technology,
+  business or the reader's work, while engineering items are judged by the concrete
+  decision, constraint or condition their evidence supports. The legacy summarizer
+  appends `review.editorial_context` to its neutral role. Review prompt hashes change,
+  so old-prompt slots are not reused and a packet planned before upgrade but answered
+  after it fails closed as a changed contract. The reading-brief prompt, the closing
+  contract and the native editor are unchanged. Refs #302.
 - Report candidate work that packet limits leave out. Planning logs the admitted count,
   eligible unseen and retry candidates left out by category, and categories with
   eligible work but nothing admitted; the archived candidate summary adds
