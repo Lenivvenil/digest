@@ -3,6 +3,13 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Weight effective priority within a category instead of using it as a strict order.
+  Coeval sources of one category, and the protected oldest pick, now take a
+  date-seeded turn where each source holds as many tickets as its priority, so a
+  top-priority source no longer takes its category's place every day. Head time and
+  first observation still come first, and priority still never orders categories.
+  Packet membership and request hashes change from the first run after rollout.
+  Refs #309.
 - Align typography in the RSS quotation of a delivered investigation target. A model
   quotation that differs from the source title or excerpt only by U+2010, U+2011 or
   a nonbreaking space now records the exact source slice and passes revalidation,

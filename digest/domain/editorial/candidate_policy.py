@@ -173,6 +173,17 @@ def _rotation(seed: str, *parts: str) -> str:
     return hashlib.sha256(_canonical([seed, *parts])).hexdigest()
 
 
+def _priority_turn(seed: str, category: str, source: str, priority: int) -> str:
+    """Weighted daily turn: a source holds *priority* tickets and its smallest ticket competes.
+
+    The chance of coming first among coeval sources is proportional to priority, with
+    no persisted cursor. Priority 1 keeps the plain rotation value.
+    """
+    tickets = [_rotation(seed, category, source)]
+    tickets.extend(_rotation(seed, category, source, str(number)) for number in range(1, max(1, priority)))
+    return min(tickets)
+
+
 def _source_turns(
     candidates: list[Candidate],
     instant: datetime,
@@ -184,7 +195,6 @@ def _source_turns(
     groups: dict[tuple[str, str], list[Candidate]] = {}
     for candidate in candidates:
         groups.setdefault((candidate.article.category, candidate.article.source), []).append(candidate)
-    rank = {key: _rotation(seed, *key) for key in groups}
     ordered = []
     round_number = 0
     while groups:
@@ -210,8 +220,7 @@ def _source_turns(
             key=lambda key: (
                 (retry_times or {}).get(heads[key].identity, datetime.fromisoformat(heads[key].first_observed_at)),
                 datetime.fromisoformat(heads[key].first_observed_at),
-                -heads[key].priority,
-                rank[key],
+                _priority_turn(seed, key[0], key[1], heads[key].priority),
                 heads[key].identity,
             ),
         ):
@@ -386,8 +395,7 @@ def plan_articles(
         unseen,
         key=lambda item: (
             datetime.fromisoformat(item.first_observed_at),
-            -item.priority,
-            _rotation(seed, item.article.category, item.article.source),
+            _priority_turn(seed, item.article.category, item.article.source, item.priority),
             item.identity,
         ),
     )
