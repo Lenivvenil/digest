@@ -518,6 +518,7 @@ async def collect(
 
     # Pre-compute eligible articles per source in descending priority order
     source_eligible: list[tuple[SourceConfig, list[tuple[str, Article]]]] = []
+    blocked_total = 0
     for source, raw_articles in sorted(
         zip(config.enabled_sources, results, strict=True),
         key=lambda x: x[0].priority,
@@ -532,6 +533,7 @@ async def collect(
                 continue
             if is_blocked(article.title, blocklist) or is_blocked(article.description, blocklist):
                 logger.debug("Blocked article (blocklist): %s", article.title)
+                blocked_total += 1
                 continue
             h = article_hash(article.title, article.link)
             if h in cache:
@@ -579,8 +581,9 @@ async def collect(
             per_source_taken[source.name] = taken
 
     logger.info(
-        "Collected %d new articles across %d categories",
+        "Collected %d new articles across %d categories; blocklist left out %d recent articles",
         total_collected,
         len(grouped),
+        blocked_total,
     )
     return grouped, cache

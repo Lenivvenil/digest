@@ -3,6 +3,13 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Match blocklist keywords as whole words. `sports` no longer drops "esports", and a
+  keyword ending in `*` matches a word prefix. Collection, candidate review and
+  investigation signals share the rule, which is now part of the candidate eligibility
+  policy, so the first review after upgrade rechecks saved blocklist exclusions still
+  inside their recency window. The collection summary counts recent articles the
+  blocklist left out. A blocklist written for substring matching may now block less,
+  for example `trump` no longer drops "trumpeter". Refs #307.
 - Share review-packet places across categories. After the protected oldest item and
   reserved retries, each free place goes to the category with the fewest admitted
   items, and coeval ties rotate by UTC planning date instead of source name. Priority

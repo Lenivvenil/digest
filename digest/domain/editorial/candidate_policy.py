@@ -29,7 +29,7 @@ from digest.domain.editorial.reviews import (
     validate_request_evidence_bundle,
 )
 from digest.domain.editorial.reviews import validate_canonical_report as _validate_report
-from digest.filters import is_blocked
+from digest.filters import BLOCKLIST_MATCH_RULE, is_blocked
 
 
 def packet_articles(packet: CandidatePacket) -> dict[str, list[Article]]:
@@ -636,6 +636,7 @@ def eligibility_policy(sources: list[SourceConfig], blocklist: list[str]) -> str
                 (source.name, source.url, source.category, source.enabled, source.recency_hours) for source in sources
             ],
             "blocklist": blocklist,
+            "blocklist_match": BLOCKLIST_MATCH_RULE,
         }
     )
 

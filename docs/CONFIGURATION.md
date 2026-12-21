@@ -147,6 +147,26 @@ editorial value. Categories are operator-defined. Banking/payments, AI engineeri
 distributed systems, enterprise architecture and regional affairs are examples from
 the project's original use, not mandatory personal-profile presets.
 
+### Blocklist
+
+`filters.blocklist_keywords` drops an article during collection, and a saved
+candidate during candidate review, when its title or description contains a listed
+keyword. Each keyword matches case-insensitively as a whole word or phrase, so
+`sports` drops "Weekend sports results" but keeps "Esports league signs a deal". End a
+keyword with `*` to match it as a word prefix: `sport*` also drops "Sportsman of the
+year" and still keeps "Esports". Blank keywords are ignored. Investigation signals use
+the same rule.
+
+```yaml
+filters:
+  blocklist_keywords: ["sports", "celebrit*"]
+```
+
+The matching rule is part of the candidate eligibility policy, so changing the rule
+or the list makes the next review recheck saved exclusions that are still inside their
+source recency window. The collection summary log counts recent articles the
+blocklist left out.
+
 ### Active-trial admission
 
 `adaptive.trial_slots` is a nonnegative integer (default 2). In fresh review-led

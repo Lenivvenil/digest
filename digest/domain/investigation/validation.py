@@ -6,6 +6,7 @@ import logging
 from urllib.parse import urlparse
 
 from digest.domain.investigation.signals import Signal
+from digest.filters import is_blocked
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ def validate_signals(
 
     Args:
         signals: Raw signals from source adapters.
-        blocklist: List of blocked keywords (case-insensitive substring match).
+        blocklist: Blocked keywords, matched as in ``digest.filters.is_blocked``.
 
     Returns:
         Deduplicated, filtered list of signals.
@@ -40,8 +41,7 @@ def validate_signals(
             continue
 
         # Blocklist check
-        text = f"{signal.title} {signal.snippet}".lower()
-        if any(word.lower() in text for word in blocklist):
+        if is_blocked(f"{signal.title} {signal.snippet}", blocklist):
             logger.debug("Blocked signal: %s", signal.title[:80])
             continue
 
