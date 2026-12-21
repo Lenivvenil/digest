@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- License the engine under MIT (Copyright (c) 2026 Ivan Kuzmin) by the owner's
+  decision of 2026-12-21, replacing the same day's no-license decision. The package
+  declares `license = "MIT"` and ships LICENSE with the third-party notices. Help
+  stays best-effort through public issues, with no support or release commitments.
+  Refs #148.
 - Weight effective priority within a category instead of using it as a strict order.
   Coeval sources of one category, and the protected oldest pick, now take a
   date-seeded turn where each source holds as many tickets as its priority, so a

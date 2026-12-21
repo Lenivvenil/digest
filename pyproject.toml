@@ -2,6 +2,7 @@
 name = "digest"
 version = "2.0.0"
 description = "Daily news digest generator with LLM summarization"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "pyyaml>=6.0.3",
@@ -13,7 +14,7 @@ dependencies = [
 reading-brief = ["tiktoken==0.14.0"]
 
 [tool.setuptools]
-license-files = ["docs/THIRD_PARTY_NOTICES.md"]
+license-files = ["LICENSE", "docs/THIRD_PARTY_NOTICES.md"]
 
 [tool.setuptools.packages.find]
 include = ["digest*"]
