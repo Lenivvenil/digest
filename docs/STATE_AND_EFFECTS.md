@@ -222,7 +222,9 @@ runtime, not public examples or PRs.
   not a native-model request or dispatch receipt. At native projection/import only,
   source news recency is evaluated at the hash-bound `planned_at` collection instant,
   validated as nonfuture and within the current UTC day. Export and other eligibility
-  callers retain live-clock recency. Current source enablement/binding, recency policy,
+  callers retain live-clock recency. The same instant anchors the future-publication
+  bound (#303): an item dated more than 24 hours after it is excluded as
+  `future_publication`. Current source enablement/binding, recency policy,
   blocklist and delivery-cache exclusions still apply; this does not extend publication
   expiry, relax claims, recompose a packet or refresh its timestamps. No frozen source
   configuration is inferred: the existing packet does not retain a recency-policy snapshot.

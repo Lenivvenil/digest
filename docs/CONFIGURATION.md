@@ -142,6 +142,12 @@ sources:
     trial_days: 7
 ```
 
+`recency_hours` sets how old an entry may be. An entry dated more than 24 hours after
+the collection or review instant is also left out, because such a date is an event or
+registration time rather than a publication time; an undated entry is kept. The
+24-hour allowance covers feeds whose dates carry no time zone and clock skew, and it
+is not configurable.
+
 Priority ranges from 1 to 5 and influences source-slot allocation; it does not prove
 editorial value. Categories are operator-defined. Banking/payments, AI engineering,
 distributed systems, enterprise architecture and regional affairs are examples from

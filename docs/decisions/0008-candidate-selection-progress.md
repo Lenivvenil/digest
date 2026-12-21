@@ -495,3 +495,18 @@ some of 10 dates. This does not establish editorial quality, useful novelty or
 drainage. Priority within a category stays a strict tie-break; whether it should
 become a weight is open.
 
+## Future-publication bound (#303, 2026-12-21)
+
+Recency had only a lower bound, so an entry whose feed date was a future event start,
+such as a webinar registration weeks ahead, entered packets as fresh news. Collection
+now records the exclusion reason `future` beside `age`, and saved-candidate
+reconciliation returns `future_publication` beside `outside_source_recency`, when the
+date is more than 24 hours after the checking instant. Frozen native checks use
+`planned_at`, as for recency. The allowance is one shared constant in the article
+catalog and part of the eligibility policy fingerprint. An undated entry and an
+announcement published today with a later effective date still pass. A saved
+exclusion is reconsidered only when the feed shows the same entry again or the
+eligibility policy changes; the passing of time alone does not restore it. Whether a
+registration for an upcoming event is news at all is an editorial question outside
+this bound.
+

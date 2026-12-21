@@ -14,7 +14,7 @@ from functools import cache
 from typing import Any
 
 from digest._serialization import canonical_json_bytes as _canonical
-from digest.domain.catalog.articles import Article, article_hash
+from digest.domain.catalog.articles import FUTURE_PUBLICATION_TOLERANCE, Article, article_hash, is_future_dated
 from digest.domain.catalog.sources import SourceConfig
 from digest.domain.editorial import evidence
 from digest.domain.editorial.attempts import HistoricalDispositions, ResolvedReview, restore_review
@@ -113,6 +113,8 @@ def reconcile_eligibility(
             return "existing_delivery_cache"
         if article.pub_date is not None and article.pub_date < freshness_at - timedelta(hours=source.recency_hours):
             return "outside_source_recency"
+        if is_future_dated(article.pub_date, freshness_at):
+            return "future_publication"
         if is_blocked(article.title, blocklist) or is_blocked(article.description, blocklist):
             return "current_blocklist"
         return ""
@@ -155,7 +157,8 @@ def _freshness(candidate: Candidate, instant: datetime) -> datetime | None:
         return None
     value = datetime.fromisoformat(published)
     # A timestamp future at first observation is not evidence of publication
-    # freshness, even after the advertised date passes. It remains eligible.
+    # freshness, even after the advertised date passes. Within the future
+    # tolerance it remains eligible; beyond it eligibility already excluded it.
     return value if value <= min(instant, datetime.fromisoformat(candidate.first_observed_at)) else None
 
 
@@ -637,6 +640,7 @@ def eligibility_policy(sources: list[SourceConfig], blocklist: list[str]) -> str
             ],
             "blocklist": blocklist,
             "blocklist_match": BLOCKLIST_MATCH_RULE,
+            "future_tolerance_seconds": int(FUTURE_PUBLICATION_TOLERANCE.total_seconds()),
         }
     )
 
