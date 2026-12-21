@@ -448,3 +448,50 @@ changed here: coeval heads are still ordered by effective priority and then sour
 name, so when there are more source groups than slots the same low-priority sources
 can lose every day. That correction is separate work.
 
+## Category-fair admission (#309, 2026-12-20)
+
+**Context.** In a daily run every candidate registered by that run shares one
+`first_observed_at`. Round 0 of the source turns takes the newest head of every
+(category, source) group, and coeval heads were then ordered by effective priority
+and source name. With about 55 enabled sources and 20 places, round 0 never
+completed, losers from 24-hour sources expired before the next run, and the same
+low-priority or late-sorting sources lost every day. Whole categories reached no
+review packet. This supersedes the #306 note that ordering is unchanged, the earlier
+sentence that category names grant no earlier admission (they still do not, and now
+source names grant none either), and the "stable source name" tie of the trial rounds.
+
+**Decision.** Unseen work keeps its per-source fresh/age turns. Within a category,
+sources are ordered as before by head time, first observation and effective priority,
+and a remaining tie uses `sha256` of the UTC planning date with the category and
+source in place of the source name. After the protected oldest-unseen item and the
+reserved retries, each free place goes to the category with the fewest admitted
+items, counting the protected item and admitted retries, then the oldest next queued
+item, then the same date-seeded rotation of the category. Priority never orders
+categories. A candidate that does not fit costs its category no count, so the same
+category offers its next queued item. The protected pick keeps its age and priority
+order, with the rotation replacing only the source-name tie. Retries keep attempt-age
+source rounds and are not spread by category. Closing and trial opportunities, their
+donor rule and every limit are unchanged.
+
+**Guarantee.** Every category with a fitting unseen candidate gets a place whenever the
+places left after the protected item and admitted reserved retries are at least the
+number of categories not yet represented. Exceptions: reserved retries concentrated
+in one category, a closing or trial promotion whose final donor was a category's only
+item, and character pressure from large earlier items. When categories outnumber
+places, the categories left out change with the planning date; this is a hash
+rotation, not a persisted least-recently-served rule.
+
+**Determinism.** Planning stays a pure function of progress, instant and limits. The
+same progress on the same UTC date plans the same packet and bundle; a re-plan of an
+unbegun packet across UTC midnight can reorder ties and change the request hash.
+Saved plans, accepted preparation and report recovery bypass planning. Packet
+membership and request hashes intentionally change from the first run after rollout;
+no schema, stored bytes, configuration or call count changes.
+
+**Evidence.** Synthetic runs only: with 55 sources in 11 categories over 10 dates,
+every category was admitted every day (16 to 20 items each) where previously seven
+categories got none; with 25 categories and 20 places, every category was admitted on
+some of 10 dates. This does not establish editorial quality, useful novelty or
+drainage. Priority within a category stays a strict tie-break; whether it should
+become a weight is open.
+
