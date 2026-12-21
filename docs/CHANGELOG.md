@@ -3,6 +3,13 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Match blocklist keywords as whole words. `sports` no longer drops "esports", and a
+  keyword ending in `*` matches a word prefix. Collection, candidate review and
+  investigation signals share the rule, which is now part of the candidate eligibility
+  policy, so the first review after upgrade rechecks saved blocklist exclusions still
+  inside their recency window. The collection summary counts recent articles the
+  blocklist left out. A blocklist written for substring matching may now block less,
+  for example `trump` no longer drops "trumpeter". Refs #307.
 - Report candidate work that packet limits leave out. Planning logs the admitted count,
   eligible unseen and retry candidates left out by category, and categories with
   eligible work but nothing admitted; the archived candidate summary adds

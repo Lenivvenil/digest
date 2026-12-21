@@ -39,6 +39,10 @@ class TestValidateSignals:
         result = validate_signals(signals, ["celebrity"])
         assert result == []
 
+    def test_blocklist_matches_whole_words(self) -> None:
+        signals = [_make_signal(snippet="Esports league signs a streaming deal")]
+        assert validate_signals(signals, ["sports"]) == signals
+
     def test_invalid_url_filtered(self) -> None:
         signals = [_make_signal(url="not-a-url")]
         result = validate_signals(signals, [])
@@ -202,7 +206,7 @@ assert validate_signals([signal], []) == [signal]
 
 
 def test_first_seen_url_stays_consumed_after_blocklist_filtering() -> None:
-    blocked = _make_signal("HTTPS://Example.com/A///", title="prefixBLOCKEDsuffix")
+    blocked = _make_signal("HTTPS://Example.com/A///", title="prefix BLOCKED suffix")
     repeated = _make_signal("https://example.com/a", title="Allowed later duplicate")
     first = _make_signal("ftp://example.com/b")
     second = _make_signal("https://example.com/c?query=1")
