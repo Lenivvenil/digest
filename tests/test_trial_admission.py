@@ -211,10 +211,10 @@ def test_oldest_retry_closer_and_admitted_trials_all_remain_protected(tmp_path: 
     assert packet.articles[:2] == baseline.articles[:2]
 
 
-def test_age_only_source_rounds_use_priority_then_name_without_publication_bias() -> None:
+def test_age_only_source_rounds_use_priority_without_publication_bias() -> None:
     config, progress, bindings = _population(8, 0, 5)
     sources = [SourceConfig(name, f"https://{name}.example/feed", "banking", True, priority=priority, trial=True)
-               for name, priority in [("Beta", 3), ("Alpha", 3), ("High", 5)]]
+               for name, priority in [("Beta", 3), ("Alpha", 4), ("High", 5)]]
     for source in config.sources[:-1]:
         _add(progress, source, f"Fresh {source.name}", 20, published=NOW + timedelta(minutes=20))
     config.sources.extend(sources)
@@ -251,7 +251,9 @@ def test_trial_binding_belongs_to_the_chosen_exact_current_occurrence(guard: str
             assert candidate.article == original
     baseline = _packet(progress, config)
     packet = _packet(progress, config, bindings)
-    assert (candidate.article in packet.articles) is (guard == "rebound")
+    # A changed category is no trial binding, but it is still an ordinary category turn (#309).
+    if guard != "category":
+        assert (candidate.article in packet.articles) is (guard == "rebound")
     if guard != "rebound":
         assert asdict(packet) == asdict(baseline)
 

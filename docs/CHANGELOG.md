@@ -10,6 +10,12 @@
   inside their recency window. The collection summary counts recent articles the
   blocklist left out. A blocklist written for substring matching may now block less,
   for example `trump` no longer drops "trumpeter". Refs #307.
+- Share review-packet places across categories. After the protected oldest item and
+  reserved retries, each free place goes to the category with the fewest admitted
+  items, and coeval ties rotate by UTC planning date instead of source name. Priority
+  still orders sources within a category but no longer lets a few categories take
+  every place. Packet membership and request hashes change from the first run after
+  rollout; schemas, limits and call counts do not. Refs #309.
 - Report candidate work that packet limits leave out. Planning logs the admitted count,
   eligible unseen and retry candidates left out by category, and categories with
   eligible work but nothing admitted; the archived candidate summary adds

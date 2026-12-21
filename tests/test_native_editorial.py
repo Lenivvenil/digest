@@ -67,8 +67,12 @@ def config() -> Config:
 def planned() -> CandidatePacket:
     progress = CandidateProgress(
         candidates={
-            article_hash(a.title, a.link): Candidate(article_hash(a.title, a.link), a, NOW.isoformat(), 3)
-            for a in occurrences()
+            # Staggered by source name, oldest first, so the frozen packet order does not rest on
+            # coeval tie-breaking, which rotates by planning date since #309.
+            article_hash(a.title, a.link): Candidate(
+                article_hash(a.title, a.link), a, (NOW - timedelta(seconds=60 - index)).isoformat(), 3,
+            )
+            for index, a in enumerate(sorted(occurrences(), key=lambda a: a.source))
         }
     )
     packet = candidate_review.plan_packet(progress, config(), now=NOW)
