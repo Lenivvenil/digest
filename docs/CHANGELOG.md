@@ -10,6 +10,12 @@
   first observation still come first, and priority still never orders categories.
   Packet membership and request hashes change from the first run after rollout.
   Refs #309.
+- Treat invitations to register for or attend an upcoming webinar, conference or other
+  event as a promised discussion, not news, in the review prompt, whatever the
+  publication date and even on the event day, unless the supplied text reports a
+  concrete development, finding or decision. A decision or rule published now that
+  takes effect later stays eligible. Review prompt hashes change as for #302. The
+  native editor rubric is not in this repository and is unchanged. Refs #303.
 - Align typography in the RSS quotation of a delivered investigation target. A model
   quotation that differs from the source title or excerpt only by U+2010, U+2011 or
   a nonbreaking space now records the exact source slice and passes revalidation,
@@ -21,7 +27,7 @@
   summary log counts them. The allowance is part of the eligibility policy, so the
   first review after upgrade rechecks saved exclusions once. A packet planned before
   upgrade that holds such an entry is no longer eligible at native import that day.
-  The webinar-registration rule stays an editorial question. Refs #303.
+  Refs #303.
 - Remove the fixed "technology architect" reader from the factual reading-brief
   prompt. `source-passages-v5` asks for a brief of the supplied source and keeps the
   model's interpretation and presumed reader interests out of it; citation,

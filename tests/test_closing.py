@@ -534,8 +534,10 @@ def test_disabled_wire_shape_is_stable_with_the_current_shared_prompt(tmp_path: 
     )
     messages = build_review_messages(bundle, config.review, "en", sources=config.sources)
     prompt_hash = hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
-    # Captured after the reader-neutral framing (#302).
-    assert prompt_hash == "1c56a741dfe9483e6daff5a82377a1b391599060d5b5331fb20ffb26952ef349"
+    # Captured after the event-invitation rule (#303).
+    assert prompt_hash == "030801d5d1e852a9da4e8f5e37adf8bd035e9a7a8a61efe466013156b3041eb0"
+    # Retain the reader-neutral identity before #303 as explicitly non-current.
+    assert prompt_hash != "1c56a741dfe9483e6daff5a82377a1b391599060d5b5331fb20ffb26952ef349"
     # Retain the shared reason-qualifier identity before #302 as explicitly non-current.
     assert prompt_hash != "390e0a66044fdbf25ddf3d13f407237a6a5b50177a0147e00559208bb082b46d"
     # Retain the historical pre-v2 prompt identity as explicitly non-current.
