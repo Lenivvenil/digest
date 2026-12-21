@@ -796,6 +796,47 @@ async def test_collect_blocklist_filters_by_description(tmp_path: Path, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_collect_blocklist_keeps_partial_words_and_counts_what_it_drops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A keyword blocks only whole words, and the collection summary counts the drops."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".cache").mkdir()
+
+    rss = textwrap.dedent(f"""\
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0">
+          <channel><title>Test</title>
+            <item>
+              <title>Esports league signs a streaming deal</title>
+              <link>https://example.com/esports</link>
+              <description>Games and media</description>
+              <pubDate>{_rfc2822(hours_ago=2)}</pubDate>
+            </item>
+            <item>
+              <title>Weekend sports results</title>
+              <link>https://example.com/sports</link>
+              <description>Scores</description>
+              <pubDate>{_rfc2822(hours_ago=2)}</pubDate>
+            </item>
+          </channel>
+        </rss>
+    """)
+
+    config = _make_config(sources=[make_source()], blocklist_keywords=["sports"])
+
+    async def fake_get(url: str, timeout: float, **_kwargs: object) -> MagicMock:
+        return make_http_response(rss.encode())
+
+    caplog.set_level("INFO", logger="digest.radar.collector")
+    with patch("digest.radar.collector.fetch_public", new=AsyncMock(side_effect=fake_get)):
+        result, _ = await collect(config)
+
+    assert [a.title for a in result.get("Tech", [])] == ["Esports league signs a streaming deal"]
+    assert "blocklist left out 1 recent articles" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_collect_blocklist_case_insensitive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Blocklist matching must be case-insensitive."""
     monkeypatch.chdir(tmp_path)

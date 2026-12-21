@@ -23,7 +23,7 @@ sources:
     recency_hours: 24
 
 filters:
-  blocklist_keywords: []
+  blocklist_keywords: []  # Whole words, case-insensitive; end with * for a prefix
 
 irritator:
   max_narratives: 3

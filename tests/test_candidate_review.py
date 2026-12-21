@@ -160,7 +160,7 @@ def test_packet_diversity_and_priority_are_scheduling_preferences() -> None:
 
 
 @pytest.mark.parametrize("bank_category", ["Banking", "000 Banking"])
-def test_coeval_source_priority_precedes_category_names(bank_category: str) -> None:
+def test_coeval_priority_takes_the_protected_place_and_categories_share_the_rest(bank_category: str) -> None:
     config = fixture_config()
     config.sources = [
         SourceConfig(f"Art {index:02}", f"https://a{index}.example/feed", f"A{index:02}", True, priority=3)
@@ -175,8 +175,10 @@ def test_coeval_source_priority_precedes_category_names(bank_category: str) -> N
     progress = merge_candidates(CandidateProgress(), articles, config, {}, {"Bank": 5}, NOW)
     packet = plan_packet(progress, config, NOW)
     assert packet is not None and len(packet.articles) == 20
-    assert [article.source for article in packet.articles] == ["Bank", *[f"Art {index:02}" for index in range(19)]]
-    assert packet.priorities["Bank"] == 5
+    # The higher effective priority wins the protected oldest place; the category name does not.
+    assert packet.articles[0].source == "Bank" and packet.priorities["Bank"] == 5
+    # The other 19 places go to 19 different categories, one source each.
+    assert len({article.category for article in packet.articles}) == 20
     assert build_evidence_bundle(packet_articles(packet), config.review) == packet.evidence
 
 
@@ -1108,19 +1110,23 @@ def _spread(
 
 
 def test_admission_overflow_names_left_out_candidates_by_category_without_changing_the_bundle() -> None:
+    from collections import Counter
+
     from digest.domain.editorial.candidate_policy import deferred_candidates
 
-    # 30 sources, 20 slots: the low-priority category loses every slot to coeval higher-priority heads.
+    # 30 coeval sources in 6 categories, 20 places: low priority no longer costs a category its places (#309).
     config, articles = _spread({"ai": 5, "cloud": 5, "dev": 5, "security": 5, "science": 1, "world": 1})
     progress = merge_candidates(CandidateProgress(), articles, config, {}, now=NOW)
     packet = plan_packet(progress, config, NOW)
     assert packet is not None and len(packet.articles) == 20
     assert packet.evidence.omitted_articles == 0  # The candidate bundle and its identity stay unchanged.
+    admitted = Counter(saved.category for saved in packet.articles)
+    assert set(admitted) == set(articles) and set(admitted.values()) <= {3, 4}
     deferred = deferred_candidates(progress, packet)
-    assert sum(counts["unseen"] for counts in deferred.values()) == 10
     assert all(counts["retry"] == 0 for counts in deferred.values())
-    assert {saved.category for saved in packet.articles} == {"ai", "cloud", "dev", "security"}
-    assert deferred == {"science": {"unseen": 5, "retry": 0}, "world": {"unseen": 5, "retry": 0}}
+    assert {category: counts["unseen"] for category, counts in deferred.items()} == {
+        category: 5 - admitted[category] for category in articles if admitted[category] < 5
+    }
 
 
 def test_admission_without_overflow_leaves_nothing_out() -> None:
@@ -1154,15 +1160,74 @@ def test_planning_logs_left_out_categories(tmp_path: Path, caplog: pytest.LogCap
     from digest.radar.collector import CollectionInventory
 
     now = datetime.now(UTC)  # Planning rechecks recency against the current time.
-    config, articles = _spread(
-        {"ai": 5, "cloud": 5, "dev": 5, "security": 5, "science": 1, "world": 1}, published=now
-    )
+    # 25 single-source categories and 20 places: five categories get nothing today.
+    config, articles = _spread({f"c{index:02}": 3 for index in range(25)}, per_category=1, published=now)
     progress = merge_candidates(CandidateProgress(), articles, config, {}, now=now)
     with caplog.at_level(logging.INFO, logger="digest.application.preparation"):
         plan_candidate_inputs(
             CandidatePool(progress, CollectionInventory(), {}), config, config, {}, str(tmp_path), False
         )
     line = next(record.getMessage() for record in caplog.records if "Candidate admission" in record.getMessage())
-    assert "20 admitted, 10 eligible left out by packet limits" in line
-    assert "science: 5 unseen, 0 retry" in line and "world: 5 unseen, 0 retry" in line
-    assert line.endswith("categories with eligible work but none admitted: science, world")
+    assert "20 admitted, 5 eligible left out by packet limits" in line
+    starved = line.rsplit("categories with eligible work but none admitted: ", 1)[1].split(", ")
+    assert len(starved) == 5 and set(starved) <= set(articles)
+    assert all(f"{category}: 1 unseen, 0 retry" in line for category in starved)
+
+
+def _daily_categories(categories: dict[str, int], days: int, per_category: int = 5) -> list[set[str]]:
+    """Fresh coeval progress per day, as when 24-hour losers expire before the next run."""
+    admitted = []
+    for day in range(days):
+        instant = NOW + timedelta(days=day)
+        config, articles = _spread(categories, per_category, published=instant)
+        progress = merge_candidates(CandidateProgress(), articles, config, {}, now=instant)
+        packet = plan_packet(progress, config, instant)
+        assert packet is not None and len(packet.articles) == 20
+        admitted.append({saved.category for saved in packet.articles})
+    return admitted
+
+
+def test_every_category_gets_a_place_every_day_when_places_suffice() -> None:
+    # 55 sources in 11 categories, priorities by category, 20 places (the #309 production shape).
+    priorities = {f"cat{index:02}": 5 - index // 3 for index in range(11)}
+    assert all(day == set(priorities) for day in _daily_categories(priorities, 10))
+
+
+def test_categories_beyond_places_rotate_by_date_instead_of_losing_every_day() -> None:
+    categories = {f"c{index:02}": 3 for index in range(25)}
+    days = _daily_categories(categories, 10, per_category=1)
+    assert all(len(day) == 20 for day in days)
+    assert set().union(*days) == set(categories)  # No category loses on every one of ten dates.
+
+
+def test_admitted_categories_do_not_depend_on_source_or_category_names() -> None:
+    from collections import Counter
+
+    def counts(rename: bool) -> Counter[str]:
+        config, articles = _spread({"ai": 5, "cloud": 5, "dev": 3, "security": 3, "science": 1, "world": 1})
+        if rename:
+            # Reverse the alphabetical order of every source name, keeping categories and priorities.
+            def flip(name: str) -> str:
+                return "z" + "".join(chr(219 - ord(char)) if "a" <= char <= "z" else char for char in name)
+
+            for source in config.sources:
+                source.name = flip(source.name)
+            articles = {category: [replace(item, source=flip(item.source)) for item in items]
+                        for category, items in articles.items()}
+        progress = merge_candidates(CandidateProgress(), articles, config, {}, now=NOW)
+        packet = plan_packet(progress, config, NOW)
+        assert packet is not None
+        return Counter(saved.category for saved in packet.articles)
+
+    original, renamed = counts(False), counts(True)
+    assert set(original) == set(renamed) == {"ai", "cloud", "dev", "security", "science", "world"}
+    assert sorted(original.values()) == sorted(renamed.values())
+
+
+def test_same_progress_and_date_plan_the_same_packet() -> None:
+    config, articles = _spread({f"c{index:02}": 3 for index in range(25)}, per_category=1)
+    progress = merge_candidates(CandidateProgress(), articles, config, {}, now=NOW)
+    first = plan_packet(progress, config, NOW)
+    later = plan_packet(progress, config, NOW + timedelta(hours=6))
+    assert first is not None and later is not None
+    assert first.evidence.bundle_id == later.evidence.bundle_id

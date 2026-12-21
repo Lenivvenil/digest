@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Any
 
@@ -29,7 +29,7 @@ from digest.domain.editorial.reviews import (
     validate_request_evidence_bundle,
 )
 from digest.domain.editorial.reviews import validate_canonical_report as _validate_report
-from digest.filters import is_blocked
+from digest.filters import BLOCKLIST_MATCH_RULE, is_blocked
 
 
 def packet_articles(packet: CandidatePacket) -> dict[str, list[Article]]:
@@ -159,6 +159,17 @@ def _freshness(candidate: Candidate, instant: datetime) -> datetime | None:
     return value if value <= min(instant, datetime.fromisoformat(candidate.first_observed_at)) else None
 
 
+def _rotation_seed(instant: datetime) -> str:
+    """One deterministic tie rotation per UTC planning date; no persisted cursor."""
+    if instant.tzinfo is not None and instant.utcoffset() is not None:
+        instant = instant.astimezone(UTC)
+    return instant.date().isoformat()
+
+
+def _rotation(seed: str, *parts: str) -> str:
+    return hashlib.sha256(_canonical([seed, *parts])).hexdigest()
+
+
 def _source_turns(
     candidates: list[Candidate],
     instant: datetime,
@@ -166,9 +177,11 @@ def _source_turns(
     *,
     age_only: bool = False,
 ) -> list[Candidate]:
+    seed = _rotation_seed(instant)
     groups: dict[tuple[str, str], list[Candidate]] = {}
     for candidate in candidates:
         groups.setdefault((candidate.article.category, candidate.article.source), []).append(candidate)
+    rank = {key: _rotation(seed, *key) for key in groups}
     ordered = []
     round_number = 0
     while groups:
@@ -188,13 +201,14 @@ def _source_turns(
                     item.identity,
                 ),
             )
+
         for key in sorted(
             heads,
             key=lambda key: (
                 (retry_times or {}).get(heads[key].identity, datetime.fromisoformat(heads[key].first_observed_at)),
                 datetime.fromisoformat(heads[key].first_observed_at),
                 -heads[key].priority,
-                key[1],
+                rank[key],
                 heads[key].identity,
             ),
         ):
@@ -205,6 +219,65 @@ def _source_turns(
                 del groups[key]
         round_number += 1
     return ordered
+
+
+def _category_queues(ordered: list[Candidate]) -> dict[str, list[Candidate]]:
+    queues: dict[str, list[Candidate]] = {}
+    for candidate in ordered:
+        queues.setdefault(candidate.article.category, []).append(candidate)
+    return queues
+
+
+def _next_category(queues: dict[str, list[Candidate]], counts: dict[str, int], seed: str) -> str:
+    """Least-served category first; coeval heads rotate by planning date, never by name."""
+    return min(
+        queues,
+        key=lambda category: (
+            counts.get(category, 0),
+            datetime.fromisoformat(queues[category][0].first_observed_at),
+            _rotation(seed, category),
+        ),
+    )
+
+
+def _category_turns(ordered: list[Candidate], seed: str) -> list[Candidate]:
+    """Nominal category-fair order of an established source-turn queue."""
+    queues = _category_queues(ordered)
+    counts: dict[str, int] = {}
+    result = []
+    while queues:
+        category = _next_category(queues, counts, seed)
+        result.append(queues[category].pop(0))
+        counts[category] = counts.get(category, 0) + 1
+        if not queues[category]:
+            del queues[category]
+    return result
+
+
+def _category_backfill(
+    unseen: list[Candidate],
+    selected: list[CandidateArticle],
+    limit: int,
+    seed: str,
+    admit: Callable[[Candidate], bool],
+) -> None:
+    """Give each free place to the least-served category.
+
+    Counts include everything already admitted, so the protected item and reserved
+    retries are part of each category's share, and a byte skip does not cost its
+    category the turn: the same category offers its next queued item.
+    """
+    queues = _category_queues(unseen)
+    counts: dict[str, int] = {}
+    for saved in selected:
+        counts[saved.category] = counts.get(saved.category, 0) + 1
+    while queues and len(selected) < limit:
+        category = _next_category(queues, counts, seed)
+        candidate = queues[category].pop(0)
+        if not queues[category]:
+            del queues[category]
+        if admit(candidate):
+            counts[category] = counts.get(category, 0) + 1
 
 
 @dataclass(frozen=True)
@@ -229,7 +302,9 @@ def plan_articles(
     """Bound fresh/age source turns and technical continuation in one request.
 
     The oldest fitting unseen identity gets the protected first opportunity.
-    Remaining unseen work keeps its established fresh/age source turns.
+    Remaining unseen work keeps its established fresh/age source turns within
+    each category, and each free place goes to the category with the fewest
+    admitted items (#309). Coeval ties rotate by UTC planning date, never by name.
     Retry reservations consume only actual admitted evidence, then unused
     count/character capacity backfills. With a one-item limit, unseen age takes
     precedence over freshness. No extra request or editorial decision is implied
@@ -283,7 +358,8 @@ def plan_articles(
     for item in retries:
         packet = _latest_occurrence_packet(item, progress.packets)
         retry_times[item.identity] = datetime.fromisoformat(packet.planned_at if packet else item.first_observed_at)
-    unseen = _source_turns(unseen, instant)
+    seed = _rotation_seed(instant)
+    unseen = _category_turns(_source_turns(unseen, instant), seed)
     retries = _source_turns(retries, instant, retry_times)
     # Filter the established queues so retry attempt-age ordering survives.
     closing_candidates = [
@@ -308,7 +384,7 @@ def plan_articles(
         key=lambda item: (
             datetime.fromisoformat(item.first_observed_at),
             -item.priority,
-            item.article.source,
+            _rotation(seed, item.article.category, item.article.source),
             item.identity,
         ),
     )
@@ -320,7 +396,8 @@ def plan_articles(
     while retries and used_retries < reserved and len(selected) < limit:
         used_retries += admit(retries.pop(0))
     protected_count = len(selected)
-    for candidate in [*unseen, *retries]:
+    _category_backfill(unseen, selected, limit, seed, admit)
+    for candidate in retries:
         if len(selected) >= limit:
             break
         admit(candidate)
@@ -559,6 +636,7 @@ def eligibility_policy(sources: list[SourceConfig], blocklist: list[str]) -> str
                 (source.name, source.url, source.category, source.enabled, source.recency_hours) for source in sources
             ],
             "blocklist": blocklist,
+            "blocklist_match": BLOCKLIST_MATCH_RULE,
         }
     )
 

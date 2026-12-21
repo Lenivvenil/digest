@@ -16,7 +16,7 @@ from digest.application.candidate_review import begin_packet, merge_candidates, 
 from digest.application.review_request import build_evidence_bundle, eligible_ids
 from digest.config import ClosingConfig, ClosingSourceBinding, Config, SourceConfig
 from digest.domain.editorial.attempts import restore_review
-from digest.domain.editorial.candidate_policy import packet_articles
+from digest.domain.editorial.candidate_policy import _rotation, _rotation_seed, packet_articles
 from digest.domain.editorial.candidates import Candidate, CandidateArticle, CandidatePacket, CandidateProgress
 from digest.domain.editorial.dispositions import capture_review_dispositions
 from digest.domain.editorial.reviews import MAX_EVIDENCE_JSON_CHARS
@@ -41,7 +41,9 @@ def _population() -> tuple[Config, CandidateProgress]:
         for index, source in enumerate(config.sources)
     ]
     progress = merge_candidates(CandidateProgress(), {"tech": articles}, config, {}, now=NOW)
-    source = SourceConfig("Community News", "https://community.example/feed", "society", True)
+    # Same category as the regular sources: category turns would otherwise admit the
+    # closing source ordinarily, and these tests isolate the closing opportunity.
+    source = SourceConfig("Community News", "https://community.example/feed", "tech", True)
     config.sources.append(source)
     config.closing = ClosingConfig(False, (ClosingSourceBinding(source.name, source.url, source.category),))
     closing = [
@@ -55,7 +57,7 @@ def _population() -> tuple[Config, CandidateProgress]:
         )
         for index in range(2)
     ]
-    merge_candidates(progress, {"society": closing}, config, {}, now=NOW + timedelta(minutes=1))
+    merge_candidates(progress, {"tech": closing}, config, {}, now=NOW + timedelta(minutes=1))
     return config, progress
 
 
@@ -72,7 +74,16 @@ def test_opportunity_preserves_first_unseen_reserved_retries_and_exact_pending_h
     assert first is not None
     begin_packet(progress, first, tmp_path)
     saved_first = asdict(first)
-    oldest = next(item for item in progress.candidates.values() if item.article.source == "Regular 2")
+    # Coeval regular sources: the protected oldest is the unpresented one that the
+    # planning date's tie rotation ranks first, never the alphabetically first.
+    seed = _rotation_seed(NOW + timedelta(minutes=2))
+    oldest = min(
+        (
+            item for item in progress.candidates.values()
+            if item.status == "not_presented" and item.article.source.startswith("Regular")
+        ),
+        key=lambda item: _rotation(seed, item.article.category, item.article.source),
+    )
     fresh = Article(
         "Fresh from the same source",
         "https://regular2.example/fresh",

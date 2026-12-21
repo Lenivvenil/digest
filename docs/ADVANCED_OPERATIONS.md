@@ -56,9 +56,10 @@ omissions remain unfinished. Policy exclusions, duplicates and editorial not-sel
 retain distinct evidence.
 
 The protected first-unseen opportunity uses original identity observation age,
-then existing priority/source/identity ties, and skips evidence that cannot fit.
-Technical retries and the remaining fresh/age source turns follow within the same
-packet. At a one-item cap this deliberately favors age over freshness; a larger
+then priority and a date-seeded rotation in place of the source-name tie, and skips
+evidence that cannot fit. Technical retries and the remaining fresh/age source turns
+follow within the same packet, with each free place going to the least-served
+category ([#309](decisions/0008-candidate-selection-progress.md#category-fair-admission-309-2026-12-20)). At a one-item cap this deliberately favors age over freshness; a larger
 old excerpt can leave less room for later items. Planning is only an opportunity,
 not a completed review. See the [oldest-unseen amendment](decisions/0008-candidate-selection-progress.md#oldest-unseen-opportunity-amendment-196).
 
