@@ -126,7 +126,9 @@ def test_no_trial_golden_packet_and_state_keep_baseline_with_current_prompt() ->
     assert packet.evidence.bundle_id == "6ee89dcdbbcf133314a1c38dc9918cb37493b55ab3de347db4e58086e652cc72"
     # Recaptured after the #302 reader-neutral framing; the prior value followed the exact
     # 287-byte shared reason-qualifier insertion.
-    assert packet.prompt_hash == "a2b43cd435fbf1b9755c9a4ca713acc3c7fd14ddf733e7ddb1360deac977d855"
+    # Recaptured after the #303 event-invitation rule.
+    assert packet.prompt_hash == "5eb9897b041464b36e6a53ae8d965f53d9126ad855a8e291f18a63ce2d0eeb16"
+    assert packet.prompt_hash != "a2b43cd435fbf1b9755c9a4ca713acc3c7fd14ddf733e7ddb1360deac977d855"
     assert packet.prompt_hash != "503f7d953aad2cd52d1ea6c9e92626366e0f6cf6e35aed6f062a83a35c975500"
     assert packet.prompt_hash != "f8dcdeca50f269f1f432ba918ed7df6371c46e777e8cb1b0532e8d38cd605f9c"
     state_hash = hashlib.sha256(canonical_json_bytes(asdict(progress))).hexdigest()
