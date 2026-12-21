@@ -440,12 +440,13 @@ async def test_substantive_brief_retains_conditions_and_unresolved_conflict_in_s
 
     async def generate(_role: Any, messages: list[dict[str, str]], *_args: Any, **_kwargs: Any) -> Any:
         instructions = messages[0]["content"]
-        assert "concrete mechanism, result or tradeoff supported by the supplied passages" in instructions
-        assert "publication brief, not a place for your own architectural interpretation" in instructions
+        assert "concrete finding, event, mechanism, result or tradeoff supported by the supplied" in instructions
+        assert "not a place for your own interpretation or the reader's presumed interests" in instructions
+        assert "architect" not in instructions.lower()
         assert "Every factual clause" in instructions and "be supported by the cited passages" in instructions
         assert "Do not add unstated mechanisms, causal explanations, exclusivity" in instructions
         assert "Describing one route or capability does not establish that alternatives are" in instructions
-        assert "Preserve distinctions between related technical concepts" in instructions
+        assert "Preserve distinctions between related concepts" in instructions
         assert "Attribute reported results and assurances to their source" in instructions
         assert "do not fill it with domain knowledge" in instructions
         assert "short attributed quotation of the relevant" in instructions
@@ -482,7 +483,7 @@ async def test_substantive_brief_retains_conditions_and_unresolved_conflict_in_s
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("previous_version", ["source-passages-v1", "source-passages-v2", "source-passages-v3"])
+@pytest.mark.parametrize("previous_version", [f"source-passages-v{number}" for number in range(1, 5)])
 async def test_cached_previous_brief_cannot_be_reused_or_silently_rewritten(
     tmp_path: Path,
     previous_version: str,
@@ -504,7 +505,7 @@ async def test_cached_previous_brief_cannot_be_reused_or_silently_rewritten(
         ready_brief_evidence(tmp_path, identity)
         path = state_root(tmp_path) / f"{identity}.json"
         envelope = json.loads(path.read_text())
-        assert envelope["payload"]["route"]["prompt_version"] == "source-passages-v4"
+        assert envelope["payload"]["route"]["prompt_version"] == "source-passages-v5"
         envelope["payload"]["route"]["prompt_version"] = previous_version
         envelope["sha256"] = checksum(envelope["payload"])
         legacy_bytes = json.dumps(envelope).encode()

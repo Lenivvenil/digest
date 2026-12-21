@@ -3,6 +3,13 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Remove the fixed "technology architect" reader from the factual reading-brief
+  prompt. `source-passages-v5` asks for a brief of the supplied source and keeps the
+  model's interpretation and presumed reader interests out of it; citation,
+  qualification, contradiction and abstention rules are unchanged. Saved v4 reading
+  states are not reused, so a reading or frozen handoff in progress at upgrade is
+  held. ADR 0010 still requires real-source acceptance before enabling source reading
+  with v5. Refs #302.
 - Remove the fixed "technology architect" reader from the review and legacy summary
   prompts. Review relevance now means the reader's configured interests in any field,
   including culture, art and society, without requiring a link to technology,
