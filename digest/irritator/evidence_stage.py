@@ -454,17 +454,15 @@ def _parse_narrative(
                     if quote not in evidence.excerpt:
                         raise ValueError("Narrative quote is not in original evidence.")
                     canonical_quotes[identity], normalized = quote, False
-                elif delivered is None:
+                else:
+                    # RSS evidence, ordinary or delivered: align only narrow typography and
+                    # keep the exact title/excerpt slice, never the model's spelling.
                     canonical_quotes[identity], normalized = canonical_evidence_quote(
                         quote,
                         evidence.title,
                         evidence.excerpt,
                         max_length=quote_limit,
                     )
-                else:
-                    if quote not in evidence.title and quote not in evidence.excerpt:
-                        raise ValueError("Narrative quote is not in original evidence.")
-                    canonical_quotes[identity], normalized = quote, False
             except ValueError as exc:
                 raise NarrativeQuoteMismatch(RejectedEvidenceQuote(bundle.bundle_id, identity, quote)) from exc
             if normalized:
