@@ -252,16 +252,18 @@ def test_changed_occurrence_does_not_borrow_an_unrelated_attempt_timestamp(tmp_p
 
 def test_rebound_occurrence_keeps_exact_and_newer_audit_proofs_after_retirement(tmp_path: Path) -> None:
     config, articles = population(2)
-    # B outranks C by priority so the coeval retry order does not rest on source names (#309).
     config.sources += [
-        SourceConfig(name, f"https://{name.lower()}.example/feed", "tech", True, priority=4 if name == "B" else 3)
-        for name in ("B", "C", "D")
+        SourceConfig(name, f"https://{name.lower()}.example/feed", "tech", True) for name in ("B", "C", "D")
     ]
     original = articles["tech"][0]
     alternate = replace(original, source="B", description="Alternative source occurrence")
     keeper = replace(articles["tech"][1], source="C")
     config.review.max_evidence_articles = 2
-    progress = merge_candidates(CandidateProgress(), {"tech": [original, alternate, keeper]}, config, {}, now=NOW)
+    # The original identity is observed first, so retry order rests on age, not priority or names (#309).
+    progress = merge_candidates(
+        CandidateProgress(), {"tech": [original, alternate]}, config, {}, now=NOW - timedelta(minutes=1)
+    )
+    merge_candidates(progress, {"tech": [keeper]}, config, {}, now=NOW)
     exact_packet = _packet(progress, config)
     assert {item.source for item in exact_packet.articles} == {"A", "C"}
     begin_packet(progress, exact_packet, tmp_path)

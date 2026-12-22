@@ -182,8 +182,10 @@ Use the [package version](pyproject.toml), an immutable engine commit and the
 [changelog](docs/CHANGELOG.md) together. Follow [upgrade and retained-state guidance](docs/OPERATIONS.md#upgrades-and-retained-state)
 before changing a runtime pin.
 
-**No software license grant is supplied.** The repository has no LICENSE file or
-declared package license; a grant needs an explicit owner decision.
+**This is a personal project released under the [MIT License](LICENSE).** By the
+owner's decision of 2026-12-21 it offers best-effort help through public issues only,
+with no support or response-time commitment and no release commitments
+([#148](https://github.com/Lenivvenil/digest/issues/148)).
 [Third-party notices](docs/THIRD_PARTY_NOTICES.md) cover reused components.
 
 <a id="earlier-readme-section-links"></a>

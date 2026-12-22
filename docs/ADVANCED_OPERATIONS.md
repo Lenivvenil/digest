@@ -22,9 +22,14 @@ rejections to claim complete coverage.
 
 The review instruction evaluates substantive supplied information before reader
 relevance: a concrete development, finding, explanation or usable resource. A
-relevant question or promised discussion alone is insufficient. Concrete future
-announcements remain eligible, with attributed claims and plans distinguished from
-achieved outcomes. Every reason must preserve attribution, uncertainty, negation,
+relevant question or promised discussion alone is insufficient. An invitation to
+register for, sign up to or attend an upcoming webinar, conference or other event is
+such a promised discussion, whatever its publication date and even on the event day,
+unless the supplied text itself reports a concrete development, finding or decision
+([#303](https://github.com/Lenivvenil/digest/issues/303)). Concrete future
+announcements remain eligible, including a decision or rule published now that takes
+effect later, with attributed claims and plans distinguished from achieved outcomes.
+Like #302, this changes review prompt identity. Every reason must preserve attribution, uncertainty, negation,
 scope and material caveats, including the ordinary reason of an enabled closer.
 Do not upgrade a reported allegation to an established event or introduce unsupported
 specificity; omit a claim if its meaning-changing qualifiers cannot fit. `deferred`
@@ -56,7 +61,9 @@ omissions remain unfinished. Policy exclusions, duplicates and editorial not-sel
 retain distinct evidence.
 
 The protected first-unseen opportunity uses original identity observation age,
-then priority and a date-seeded rotation in place of the source-name tie, and skips
+then a date-seeded turn weighted by effective priority
+([#309](decisions/0008-candidate-selection-progress.md#priority-as-a-weight-within-a-category-309-2026-12-21)),
+and skips
 evidence that cannot fit. Technical retries and the remaining fresh/age source turns
 follow within the same packet, with each free place going to the least-served
 category ([#309](decisions/0008-candidate-selection-progress.md#category-fair-admission-309-2026-12-20)). At a one-item cap this deliberately favors age over freshness; a larger
@@ -69,7 +76,7 @@ defer only its final ordinary backfill item while preserving the first unseen
 opportunity and reserved technical retries. The deferred item stays pending.
 Count and character limits do not increase, and no fit means no substitution.
 An already admitted approved occurrence leaves the packet unchanged. This can
-postpone a professional item and does not promise a suitable positive story;
+postpone a main item and does not promise a suitable positive story;
 see [the bounded admission decision](decisions/0014-optional-humane-closing-item.md#bounded-closing-source-opportunity).
 
 ## Independent comparison and resume

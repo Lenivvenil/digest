@@ -363,3 +363,20 @@ eligibility are unchanged. The longer enabled prompt consumes additional input;
 its exact provider token cost has not been measured. Independently reviewed examples establish expectations, not model
 performance or completion of the daily good-story goal. Useful supply outside a
 packet remains a separate opportunity question.
+
+## Process steps and main-card wording (#127, 2026-12-21)
+
+On 2026-12-10 a closer whose source reported only an opened investigation was
+presented as order restored. The enabled closing rubric now says that an opened
+investigation, inquiry, review, complaint or legal proceeding is a process step, not
+a resolution, and cannot be the positive basis, while an accurate main card that
+states only what was opened remains possible. Completed protective work stays a
+possible positive basis. After #302 removed the fixed reader role, the rubric calls
+the other cards main cards and the main agenda instead of professional ones; earlier
+wording in this record is historical. The v2 closing schema, captures and
+validation are unchanged, and the disabled prompt is untouched; only the enabled
+prompt hash changes, so old enabled reviews are not reused. Offline tests cover the
+prompt and the contract path where such an item is a main card and no closer is
+chosen. They cannot show that a model declines the closer, so the semantic row of
+#127 stays open until a live or replayed packet shows it.
+

@@ -24,6 +24,8 @@ from digest.irritator.evidence_stage import (
     MAX_RANKING_CANDIDATES,
     MAX_RANKING_JSON_CHARS,
     MAX_SOURCE_RESULTS,
+    DeliveredNarrative,
+    NarrativeQuoteMismatch,
     _admit_ranking,
     _bounded_signals,
     _parse_narrative,
@@ -256,14 +258,16 @@ async def test_delivered_full_source_admits_exact_date_bound_messages(tmp_path: 
     assert len({call.kwargs["deadline"] for call in admission.await_args_list}) == 1
 
 
-def delivered_input(bundle: EvidenceBundle) -> DeliveredInvestigationInput:
+def delivered_input(
+    bundle: EvidenceBundle, articles: dict[str, list[Any]] | None = None
+) -> DeliveredInvestigationInput:
     from digest.domain.catalog.articles import article_hash
     from digest.domain.catalog.occurrences import SourceOccurrence, occurrence_sha256
     from digest.domain.editorial.summaries import ArticleSummary
 
     article = next(
         item
-        for group in fixture_articles().values()
+        for group in (articles or fixture_articles()).values()
         for item in group
         if article_hash(item.title, item.link) == bundle.items[0].evidence_id
     )
@@ -1464,6 +1468,58 @@ def test_narrative_hyphen_alignment_recovers_exact_original_quote(source_hyphen:
     assert narratives[0].quotes[identity] in bundle.items[0].title
     assert narratives[0].typography_normalized == ([identity] if source_hyphen != model_hyphen else [])
     assert asdict(bundle) == original
+
+
+def _delivered_hyphen_case(quote: str) -> tuple[EvidenceBundle, Any, dict[str, Any]]:
+    config = fixture_config()
+    article = make_article(
+        title="Lender adopts risk-based pricing",
+        description="The lender said risk-based pricing applies to new loans only.",
+    )
+    articles = {article.category: [article]}
+    bundle = build_evidence_bundle(articles, config.review)
+    origin = delivered_input(bundle, articles)
+    response = _narrative(bundle)
+    identity = bundle.items[0].evidence_id
+    response["narratives"][0].update(
+        target_card_id=origin.cards[0].card_id,
+        implicit_assumptions=[],
+        delivered_quote={"field": "summary", "text": origin.cards[0].canonical.summary},
+        quotes={identity: quote},
+    )
+    return bundle, origin, response
+
+
+@pytest.mark.parametrize("model_hyphen", ["-", "\u2010", "\u2011"])
+def test_delivered_rss_quote_keeps_the_exact_source_slice_through_revalidation(model_hyphen: str) -> None:
+    from digest.irritator.evidence_stage import _validate_delivered_narrative
+
+    quote = f"risk{model_hyphen}based pricing applies to new loans only"
+    bundle, origin, response = _delivered_hyphen_case(quote)
+    identity = bundle.items[0].evidence_id
+    narratives, _ = _parse_narrative(json.dumps(response), bundle, delivered=origin)
+    narrative = narratives[0]
+    assert narrative.quotes[identity] == "risk-based pricing applies to new loans only"
+    assert narrative.quotes[identity] in bundle.items[0].excerpt
+    assert narrative.typography_normalized == ([identity] if model_hyphen != "-" else [])
+    assert isinstance(narrative, DeliveredNarrative)
+    _validate_delivered_narrative(narrative, bundle, origin)
+
+
+@pytest.mark.parametrize("quote", ["risk-adjusted pricing applies to new loans only", "risk\u2013based pricing"])
+def test_delivered_rss_quote_still_rejects_a_changed_word(quote: str) -> None:
+    bundle, origin, response = _delivered_hyphen_case(quote)
+    with pytest.raises(NarrativeQuoteMismatch):
+        _parse_narrative(json.dumps(response), bundle, delivered=origin)
+
+
+def test_delivered_card_field_keeps_literal_matching() -> None:
+    bundle, origin, response = _delivered_hyphen_case("risk-based pricing")
+    canonical = origin.cards[0].canonical.summary
+    assert "-" not in canonical
+    response["narratives"][0]["delivered_quote"]["text"] = canonical.replace(" ", "\u00a0", 1)
+    with pytest.raises(ValueError, match="exact canonical field"):
+        _parse_narrative(json.dumps(response), bundle, delivered=origin)
 
 
 @pytest.mark.parametrize(
