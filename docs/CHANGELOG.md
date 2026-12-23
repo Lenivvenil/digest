@@ -3,6 +3,12 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Retry the primary review once when its only failure is a server-side HTTP 500,
+  502, 503 or 504, before the secondary fallback replaces it. The retry runs only
+  while at least 120 seconds plus the translation timeout remain before
+  `PREPARATION_DEADLINE`; 429, authorization errors, timeouts and invalid output
+  still go straight to the fallback. On Dec 21, 22 and 23 the primary returned a
+  single 503 and the fallback delivered every edition. Refs Lenivvenil/digest-prod#180.
 - License the engine under MIT (Copyright (c) 2026 Ivan Kuzmin) by the owner's
   decision of 2026-12-21, replacing the same day's no-license decision. The package
   declares `license = "MIT"` and ships LICENSE with the third-party notices. Help
