@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -27,7 +29,7 @@ from digest.domain.editorial.reviews import (
     review_prompt_hash,
     validate_request_evidence_bundle,
 )
-from digest.llm import LLMRole, complete
+from digest.llm import HTTPRejection, LLMRole, complete
 
 
 def _review_usage(usage: dict[str, Any]) -> dict[str, int]:
@@ -56,6 +58,7 @@ async def _review_slot(
     config: Config,
     *,
     execution: ModelExecution,
+    http_rejections: list[HTTPRejection] | None = None,
 ) -> ReviewAttempt:
     prompt_hash = review_prompt_hash(messages)
     result = ModelReview(
@@ -115,6 +118,7 @@ async def _review_slot(
             temperature=0.2,
             provider_override=ProviderConfig(model.provider, model.model, ["review_evidence"]),
             max_output_tokens=config.review.max_output_tokens,
+            http_rejections=http_rejections,
             **options,
         )
     except Exception as exc:
@@ -162,6 +166,30 @@ async def run_blind_review(
     return await run_evidence_review(bundle, config, execution=execution)
 
 
+TRANSIENT_PRIMARY_STATUSES = frozenset({500, 502, 503, 504})
+PRIMARY_RETRY_RESERVE_SECONDS = 120.0
+
+
+def _transient_primary_failure(primary: ReviewAttempt, rejections: list[HTTPRejection]) -> bool:
+    """Retry only an unavailable primary whose sole rejection was a server-side 5xx."""
+    if primary.review.status != "unavailable" or len(rejections) != 1:
+        return False
+    return rejections[0].http_status in TRANSIENT_PRIMARY_STATUSES
+
+
+def _retry_fits_deadline(config: Config, now: float | None = None) -> bool:
+    """Keep the retry inside the managed preparation budget, leaving room for fallback and translation."""
+    managed = os.environ.get("PREPARATION_DEADLINE")
+    if not managed:
+        return True
+    if not managed.isdecimal() or len(managed) > 20:
+        raise ValueError("Managed preparation deadline must be a Unix timestamp.")
+    translation = getattr(config, "translation", None)
+    reserve = translation.timeout_seconds if translation is not None and translation.enabled else 0.0
+    remaining = int(managed) - (time.time() if now is None else now)
+    return remaining >= reserve + PRIMARY_RETRY_RESERVE_SECONDS
+
+
 async def run_primary_review(
     articles_by_category: dict[str, list[Article]],
     config: Config,
@@ -169,6 +197,10 @@ async def run_primary_review(
     execution: ModelExecution,
 ) -> ResolvedReview:
     """Select delivery cards with one primary attempt and at most one fallback.
+
+    A primary that fails with a single server-side 5xx gets one more attempt
+    when the managed preparation deadline leaves room; 429, auth errors,
+    timeouts and invalid responses go straight to the fallback.
 
     Independent comparison is deliberately pending, including when both slots
     were attempted for delivery. The checkpoint keeps the identical evidence
@@ -186,9 +218,21 @@ async def run_primary_review(
     # Review and later translation share caller pacing, cooldowns and request budget.
     delivery_config = replace(config, llm=replace(config.llm, max_retries=0))
     delivery_execution = execution.share_initialized(config.llm)
+    rejections: list[HTTPRejection] = []
     primary = await _review_slot(
-        "primary", settings.primary, bundle, messages, delivery_config, execution=delivery_execution
+        "primary",
+        settings.primary,
+        bundle,
+        messages,
+        delivery_config,
+        execution=delivery_execution,
+        http_rejections=rejections,
     )
+    if _transient_primary_failure(primary, rejections) and _retry_fits_deadline(config):
+        # One bounded retry for a provider-side overload before the fallback replaces the primary.
+        primary = await _review_slot(
+            "primary", settings.primary, bundle, messages, delivery_config, execution=delivery_execution
+        )
     secondary = ModelReview(
         "secondary",
         settings.secondary.provider,

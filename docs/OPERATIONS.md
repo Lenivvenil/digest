@@ -55,7 +55,10 @@ before fresh collection. A completed candidate report is a different object: it
 is considered after collection and current eligibility reconciliation.
 
 A fresh packet uses one primary attempt and, only if primary output is invalid or
-unavailable, at most one configured secondary fallback. The resulting report can
+unavailable, at most one configured secondary fallback. A primary that fails with a
+single HTTP 500, 502, 503 or 504 is retried once before the fallback, when at least
+120 seconds plus the translation timeout remain before `PREPARATION_DEADLINE`;
+429, authorization errors, timeouts and invalid output go straight to the fallback. The resulting report can
 remain `incomplete` for independent comparison even when its cards are usable.
 
 | Editorial result | Preparation outcome |

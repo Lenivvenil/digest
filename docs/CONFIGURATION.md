@@ -121,6 +121,8 @@ obsidian:
 
 [Ordinary preparation](OPERATIONS.md#ordinary-preparation) uses one primary attempt
 and, only if its output is invalid or unavailable, at most one secondary fallback.
+A primary that fails with a single server-side 5xx gets one retry first, when the
+managed preparation deadline still leaves room for it.
 [Independent comparison](ADVANCED_OPERATIONS.md#independent-comparison-and-resume)
 is optional and has different execution and completion rules. Enabling review and
 choosing compact formatting do not replace the managed

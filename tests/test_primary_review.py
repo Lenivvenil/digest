@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -279,3 +280,96 @@ async def test_reading_primary_incomplete_completion_never_implies_editorial_rej
         assert report.reviews[0].error == "provider reported unfinished response"
     assert result.disposition_attempts[0].status == "incomplete"
     assert not any(item.status in {"not_selected", "duplicate"} for item in result.disposition_attempts[0].dispositions)
+
+
+def _status_error(status: int) -> Exception:
+    import httpx
+
+    request = httpx.Request("POST", "https://provider.example/review")
+    return httpx.HTTPStatusError("offline", request=request, response=httpx.Response(status, request=request))
+
+
+async def _run_with_provider_outcomes(
+    outcomes: list[int | str], monkeypatch: pytest.MonkeyPatch, deadline_in: float | None = None
+) -> tuple[list[str], Any]:
+    import time
+
+    config = fixture_config()
+    config.llm.max_retries = 3
+    if deadline_in is None:
+        monkeypatch.delenv("PREPARATION_DEADLINE", raising=False)
+    else:
+        monkeypatch.setenv("PREPARATION_DEADLINE", str(int(time.time() + deadline_in)))
+    calls: list[str] = []
+    pending = list(outcomes)
+
+    async def provider(client: Any, used: Any, messages: list[dict[str, str]], *args: Any, **kwargs: Any) -> tuple:
+        calls.append(used.model)
+        outcome = pending.pop(0)
+        if isinstance(outcome, int):
+            raise _status_error(outcome)
+        text, _ = await fixture_response(None, messages, None, provider_override=used)
+        return text, {"finish_reason": "stop"}
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    with patch("httpx.AsyncClient", return_value=client), patch("digest.llm._call_provider", side_effect=provider):
+        result = await run_primary_review(fixture_articles(), config, execution=ModelExecution())
+    assert config.llm.max_retries == 3
+    assert not pending
+    return calls, result.report
+
+
+@pytest.mark.asyncio
+async def test_single_primary_overload_is_retried_once_before_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = fixture_config()
+    calls, report = await _run_with_provider_outcomes([503, "ok"], monkeypatch)
+    assert calls == [config.review.primary.model, config.review.primary.model]
+    primary, secondary = report.reviews
+    assert primary.status == "ok" and primary.generated_at
+    assert secondary.error == "pending_independent_review" and secondary.attempted_at is None
+
+
+@pytest.mark.asyncio
+async def test_repeated_primary_overload_falls_back_after_one_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = fixture_config()
+    calls, report = await _run_with_provider_outcomes([503, 502, "ok"], monkeypatch)
+    assert calls == [config.review.primary.model, config.review.primary.model, config.review.secondary.model]
+    assert [review.status for review in report.reviews] == ["unavailable", "ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 401, 400])
+async def test_non_overload_primary_failure_goes_straight_to_fallback(
+    status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = fixture_config()
+    calls, report = await _run_with_provider_outcomes([status, "ok"], monkeypatch)
+    assert calls == [config.review.primary.model, config.review.secondary.model]
+    assert [review.status for review in report.reviews] == ["unavailable", "ok"]
+
+
+@pytest.mark.asyncio
+async def test_primary_overload_retry_skipped_when_preparation_deadline_is_near(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = fixture_config()
+    calls, report = await _run_with_provider_outcomes([503, "ok"], monkeypatch, deadline_in=60)
+    assert calls == [config.review.primary.model, config.review.secondary.model]
+    assert [review.status for review in report.reviews] == ["unavailable", "ok"]
+
+
+def test_primary_retry_deadline_reserves_translation_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    from digest.application.review import _retry_fits_deadline
+
+    config = fixture_config()
+    monkeypatch.setenv("PREPARATION_DEADLINE", "1000")
+    config.translation = replace(config.translation, enabled=False)
+    assert _retry_fits_deadline(config, now=880.0)
+    assert not _retry_fits_deadline(config, now=881.0)
+    config.translation = replace(config.translation, enabled=True, timeout_seconds=90.0)
+    assert _retry_fits_deadline(config, now=790.0)
+    assert not _retry_fits_deadline(config, now=791.0)
+    monkeypatch.setenv("PREPARATION_DEADLINE", "soon")
+    with pytest.raises(ValueError, match="Unix timestamp"):
+        _retry_fits_deadline(config, now=0.0)
