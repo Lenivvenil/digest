@@ -113,6 +113,15 @@ class ReviewModelConfig:
     model: str
 
 
+@dataclass(frozen=True)
+class ShortlistConfig:
+    """Default-off title-only pass that reorders which unseen items fill the review packet (#324)."""
+
+    enabled: bool = False
+    max_items: int = 100  # Titles offered, in the planner's category-turn order.
+    payload_budget_chars: int = 13000  # Weighted message size; non-ASCII characters count double.
+
+
 @dataclass
 class ReviewConfig:
     enabled: bool = False
@@ -132,6 +141,7 @@ class ReviewConfig:
     disagreement_threshold: float = 0.5
     review_led_only: bool = False
     editorial_context: str = ""  # Operator-owned relevance priorities, never source evidence.
+    shortlist: ShortlistConfig = field(default_factory=ShortlistConfig)
 
 
 @dataclass(frozen=True)
@@ -763,8 +773,28 @@ def _load_review(data: dict[str, Any]) -> ReviewConfig:
     return ReviewConfig(
         enabled=enabled, primary=primary, secondary=secondary, tie_breaker=tie_breaker,
         disagreement_threshold=threshold, review_led_only=review_led_only,
-        editorial_context=editorial_context, **values,
+        editorial_context=editorial_context, shortlist=_load_shortlist(section.get("shortlist")), **values,
     )
+
+
+def _load_shortlist(section: Any) -> ShortlistConfig:
+    if section is None:
+        return ShortlistConfig()
+    if not isinstance(section, dict):
+        raise ValueError("review.shortlist must be a mapping.")
+    if set(section) - {"enabled", "max_items", "payload_budget_chars"}:
+        raise ValueError("Unknown review.shortlist setting.")
+    enabled = section.get("enabled", False)
+    if type(enabled) is not bool:
+        raise ValueError("review.shortlist.enabled must be a boolean.")
+    values: dict[str, int] = {}
+    for key, (default, low, high) in {"max_items": (100, 20, 150),
+                                      "payload_budget_chars": (13000, 2000, 13000)}.items():
+        value = section.get(key, default)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"review.shortlist.{key} must be an integer between {low} and {high}.")
+        values[key] = value
+    return ShortlistConfig(enabled=enabled, **values)
 
 
 def _configured_model_routes(

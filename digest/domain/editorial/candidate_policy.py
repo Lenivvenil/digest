@@ -272,12 +272,15 @@ def _category_backfill(
     limit: int,
     seed: str,
     admit: Callable[[Candidate], bool],
+    preferred: frozenset[str] = frozenset(),
 ) -> None:
     """Give each free place to the least-served category.
 
     Counts include everything already admitted, so the protected item and reserved
     retries are part of each category's share, and a byte skip does not cost its
     category the turn: the same category offers its next queued item.
+    Within the chosen category a *preferred* identity is offered before the queue
+    head (#324); the category turn itself is still decided by the established queue.
     """
     queues = _category_queues(unseen)
     counts: dict[str, int] = {}
@@ -285,11 +288,23 @@ def _category_backfill(
         counts[saved.category] = counts.get(saved.category, 0) + 1
     while queues and len(selected) < limit:
         category = _next_category(queues, counts, seed)
-        candidate = queues[category].pop(0)
-        if not queues[category]:
+        queue = queues[category]
+        position = next((index for index, item in enumerate(queue) if item.identity in preferred), 0)
+        candidate = queue.pop(position)
+        if not queue:
             del queues[category]
         if admit(candidate):
             counts[category] = counts.get(category, 0) + 1
+
+
+def shortlist_order(progress: CandidateProgress, instant: datetime) -> list[Candidate]:
+    """Unseen eligible work in the planner's established category-turn order.
+
+    This is the order ``plan_articles`` considers ordinary unseen backfill in,
+    exposed read-only for the title shortlist (#324); it changes no status.
+    """
+    unseen = [item for item in progress.candidates.values() if item.eligible and item.status == "not_presented"]
+    return _category_turns(_source_turns(unseen, instant), _rotation_seed(instant))
 
 
 @dataclass(frozen=True)
@@ -310,6 +325,7 @@ def plan_articles(
     closing_sources: frozenset[tuple[str, str, str]] = frozenset(),
     trial_sources: frozenset[tuple[str, str, str]] = frozenset(),
     trial_slots: int = 0,
+    preferred: frozenset[str] = frozenset(),
 ) -> AdmittedCandidates | None:
     """Bound fresh/age source turns and technical continuation in one request.
 
@@ -326,6 +342,9 @@ def plan_articles(
     An unmet active-trial reservation then preserves that baseline protection,
     using age-first source rounds and at most one final unprotected donor per
     promotion. Trials already admitted anywhere count toward the reservation.
+    *preferred* identities (a title shortlist, #324) are offered first within
+    their category's backfill turn; every reservation above is unchanged and an
+    empty set reproduces the established packet exactly.
     """
 
     @cache
@@ -407,7 +426,7 @@ def plan_articles(
     while retries and used_retries < reserved and len(selected) < limit:
         used_retries += admit(retries.pop(0))
     protected_count = len(selected)
-    _category_backfill(unseen, selected, limit, seed, admit)
+    _category_backfill(unseen, selected, limit, seed, admit, preferred)
     for candidate in retries:
         if len(selected) >= limit:
             break

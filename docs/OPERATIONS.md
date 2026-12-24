@@ -61,6 +61,16 @@ single HTTP 500, 502, 503 or 504 is retried once before the fallback, when at le
 429, authorization errors, timeouts and invalid output go straight to the fallback. The resulting report can
 remain `incomplete` for independent comparison even when its cards are usable.
 
+With [`review.shortlist.enabled`](CONFIGURATION.md#title-shortlist), a fresh packet
+is preceded by one title-only request, plus at most one secondary attempt, that only
+reorders which unseen items fill the packet. The `Title shortlist:` log line records
+its outcome, offered and picked counts, weighted payload size, route and usage.
+Candidate status, eligibility and dispositions are unaffected, and any failure plans
+today's packet. On a day when every attempt fails, preparation makes at most five
+review-stage requests (two shortlist, the primary, its one 5xx retry and the
+fallback) plus `translation.max_calls`. A recovered candidate report skips the
+shortlist.
+
 | Editorial result | Preparation outcome |
 | --- | --- |
 | Valid selected cards, including a validated partial result | Save canonical work, then attempt presentation/archive/freeze. Rejected or unresolved items remain visible in review/candidate evidence. |

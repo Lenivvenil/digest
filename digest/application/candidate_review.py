@@ -140,6 +140,7 @@ def plan_packet(
     now: datetime | None = None,
     *,
     trial_sources: frozenset[tuple[str, str, str]] = frozenset(),
+    preferred: frozenset[str] = frozenset(),
 ) -> CandidatePacket | None:
     """Bound fresh/age source turns and technical continuation in one request.
 
@@ -147,6 +148,7 @@ def plan_packet(
     only actual admitted evidence, then unused count/character capacity backfills.
     With a one-item limit, unseen work retains preference. No extra request or
     editorial decision is implied by a turn, a byte skip or a saved plan.
+    *preferred* shortlist identities only reorder backfill within a category.
     """
     instant = _instant(now)
     admitted = plan_articles(
@@ -157,6 +159,7 @@ def plan_packet(
         max_technical_retry_articles=config.review.max_technical_retry_articles,
         trial_sources=trial_sources,
         trial_slots=config.adaptive.trial_slots,
+        preferred=preferred,
         closing_sources=(
             closing_source_bindings(config.closing, config.sources) if config.closing.enabled else frozenset()
         ),
