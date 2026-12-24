@@ -120,26 +120,25 @@ def _candidate_setup(cache_dir: str) -> CandidatePool:
     )
 
 
-def plan_candidate_inputs(
+@dataclass
+class MergedCandidates:
+    """Observations merged into progress; a recoverable report precedes new planning."""
+
+    report: BlindReviewReport | None
+    deferred: set[str]
+
+
+def merge_candidate_inputs(
     pool: CandidatePool,
     run_config: Config,
     config: Config,
     priorities: dict[str, int],
     cache_dir: str,
-    collection_failed: bool,
-    *,
-    trial_sources: frozenset[tuple[str, str, str]] = frozenset(),
-) -> tuple[CandidateWork | EmptyWork, dict[str, list[Article]], set[str]]:
-    """Plan before begin_packet; callers explicitly own dispatch or native export."""
+) -> MergedCandidates:
+    """Merge observations and find recoverable selection, without planning a packet."""
     progress, inventory, delivered = pool.progress, pool.inventory, pool.delivered
-    from digest.adapters.storage.candidate_progress import MAX_BYTES, progress_size
-    from digest.application.candidate_review import merge_candidates, plan_packet
-    from digest.domain.editorial.candidate_policy import (
-        deferred_candidates,
-        packet_articles,
-        pending_completed_report,
-    )
-    from digest.radar import AllFeedsFailedError
+    from digest.application.candidate_review import merge_candidates
+    from digest.domain.editorial.candidate_policy import pending_completed_report
     from digest.radar.collector import _prune_cache
 
     merge_candidates(
@@ -159,11 +158,39 @@ def plan_candidate_inputs(
         if getattr(getattr(config, "reading_brief", None), "enabled", False)
         else set()
     )
-    report = pending_completed_report(progress, skip_reports=deferred)
+    return MergedCandidates(pending_completed_report(progress, skip_reports=deferred), deferred)
+
+
+def plan_candidate_inputs(
+    pool: CandidatePool,
+    run_config: Config,
+    config: Config,
+    priorities: dict[str, int],
+    cache_dir: str,
+    collection_failed: bool,
+    *,
+    trial_sources: frozenset[tuple[str, str, str]] = frozenset(),
+    merged: MergedCandidates | None = None,
+    preferred: frozenset[str] = frozenset(),
+) -> tuple[CandidateWork | EmptyWork, dict[str, list[Article]], set[str]]:
+    """Plan before begin_packet; callers explicitly own dispatch or native export.
+
+    A caller that already merged (to run the title shortlist) passes *merged*;
+    *preferred* identities only reorder backfill within a category.
+    """
+    progress = pool.progress
+    from digest.adapters.storage.candidate_progress import MAX_BYTES, progress_size
+    from digest.application.candidate_review import plan_packet
+    from digest.domain.editorial.candidate_policy import deferred_candidates, packet_articles
+    from digest.radar import AllFeedsFailedError
+
+    if merged is None:
+        merged = merge_candidate_inputs(pool, run_config, config, priorities, cache_dir)
+    report, deferred = merged.report, merged.deferred
     packet = (
         next(item for item in reversed(progress.packets) if item.report == report)
         if report is not None
-        else plan_packet(progress, config, trial_sources=trial_sources)
+        else plan_packet(progress, config, trial_sources=trial_sources, preferred=preferred)
     )
     logging.getLogger(__name__).info(
         "Candidate accounting: %d registered, %d eligible, %d never planned, %d technical pending, "
@@ -205,6 +232,8 @@ def _candidate_inputs(
     pool: CandidatePool, run_config: Config, config: Config, priorities: dict[str, int],
     cache_dir: str, collection_failed: bool, *,
     trial_sources: frozenset[tuple[str, str, str]] = frozenset(),
+    merged: MergedCandidates | None = None,
+    preferred: frozenset[str] = frozenset(),
 ) -> tuple[CandidateWork | EmptyWork, dict[str, list[Article]]]:
     from digest.adapters.storage.native import block_pending
     from digest.application.candidate_lifecycle import checkpoint_candidates, ensure_report_accounting
@@ -213,6 +242,7 @@ def _candidate_inputs(
     block_pending(Path(cache_dir))
     work, articles, deferred = plan_candidate_inputs(
         pool, run_config, config, priorities, cache_dir, collection_failed, trial_sources=trial_sources,
+        merged=merged, preferred=preferred,
     )
     if isinstance(work, CandidateWork) and work.packet.report is None:
         begin_packet(work.progress, work.packet, cache_dir, skipped_empty_reports=deferred)
@@ -221,6 +251,33 @@ def _candidate_inputs(
         if isinstance(work, CandidateWork) and work.packet.report is not None:
             ensure_report_accounting(work.progress, work.packet.report, cache_dir)
     return work, articles
+
+
+async def _shortlisted_inputs(
+    pool: CandidatePool, run_config: Config, config: Config, priorities: dict[str, int],
+    cache_dir: str, execution: ModelExecution,
+) -> tuple[MergedCandidates | None, frozenset[str]]:
+    """Merge early and run the optional title shortlist only when a new packet will be planned (#324)."""
+    if not config.review.shortlist.enabled:
+        return None, frozenset()
+    from digest.adapters.storage.native import block_pending
+    from digest.application.shortlist import run_shortlist
+
+    block_pending(Path(cache_dir))
+    merged = merge_candidate_inputs(pool, run_config, config, priorities, cache_dir)
+    if merged.report is not None:
+        return merged, frozenset()
+    result = await run_shortlist(pool.progress, config, execution=execution)
+    logging.getLogger(__name__).info(
+        "Title shortlist: %s; %d offered, %d picked, %d weighted payload chars, route %s, usage %s",
+        result.outcome,
+        result.offered,
+        len(result.preferred),
+        result.payload_chars,
+        f"{result.provider}/{result.model}" if result.provider else "none",
+        result.usage or "none",
+    )
+    return merged, result.preferred
 
 
 async def _review_candidates(
@@ -407,6 +464,7 @@ async def _collect_and_review(
     collected_articles = sum(len(items) for items in articles.values())
     work: CandidateWork | EmptyWork = EmptyWork.NO_CANDIDATES
     if pool is not None:
+        merged, preferred = await _shortlisted_inputs(pool, source_config, config, priorities, cache_dir, execution)
         work, articles = _candidate_inputs(
             pool,
             source_config,
@@ -421,6 +479,8 @@ async def _collect_and_review(
                 and not run.source_state.is_graduated(source.name)
                 and not run.source_state.is_demoted(source.name)
             ),
+            merged=merged,
+            preferred=preferred,
         )
     collected = CollectedArticles(source_config, articles, fetch_metrics, collection_failed, collected_articles)
     if not articles:

@@ -3,6 +3,18 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Add an optional, default-off title shortlist (`review.shortlist`). Before a fresh
+  packet is planned, one request offers up to 100 unseen eligible titles in the
+  planner's category-turn order, trimmed to a 13,000-character weighted budget where
+  non-ASCII counts double, and asks for up to 30 numbers worth a full look. Picked
+  items are offered first within their category's turn; category balance, the
+  protected oldest place, retry, closing and trial reservations, the evidence cap,
+  the packet, its prompt, dispositions and checkpoints are unchanged. The request
+  uses the review primary (25 s, 512 tokens, no retry) and at most one secondary
+  attempt, shares the review's pacing and request budget, is skipped when the
+  managed deadline leaves less than 230 s plus the translation timeout, and leaves
+  today's packet on any failure. A review fallback on the route the shortlist used
+  waits until 60 s after it. Refs #324.
 - Retry the primary review once when its only failure is a server-side HTTP 500,
   502, 503 or 504, before the secondary fallback replaces it. The retry runs only
   while at least 120 seconds plus the translation timeout remain before

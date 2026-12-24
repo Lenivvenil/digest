@@ -177,17 +177,42 @@ def _transient_primary_failure(primary: ReviewAttempt, rejections: list[HTTPReje
     return rejections[0].http_status in TRANSIENT_PRIMARY_STATUSES
 
 
-def _retry_fits_deadline(config: Config, now: float | None = None) -> bool:
-    """Keep the retry inside the managed preparation budget, leaving room for fallback and translation."""
+def managed_deadline_slack(config: Config, now: float | None = None) -> float | None:
+    """Seconds left before the managed preparation deadline after the translation reserve.
+
+    ``None`` means no managed deadline is set, so callers impose no deadline gate.
+    """
     managed = os.environ.get("PREPARATION_DEADLINE")
     if not managed:
-        return True
+        return None
     if not managed.isdecimal() or len(managed) > 20:
         raise ValueError("Managed preparation deadline must be a Unix timestamp.")
     translation = getattr(config, "translation", None)
     reserve = translation.timeout_seconds if translation is not None and translation.enabled else 0.0
-    remaining = int(managed) - (time.time() if now is None else now)
-    return remaining >= reserve + PRIMARY_RETRY_RESERVE_SECONDS
+    return int(managed) - (time.time() if now is None else now) - reserve
+
+
+def _retry_fits_deadline(config: Config, now: float | None = None) -> bool:
+    """Keep the retry inside the managed preparation budget, leaving room for fallback and translation."""
+    slack = managed_deadline_slack(config, now)
+    return slack is None or slack >= PRIMARY_RETRY_RESERVE_SECONDS
+
+
+# Injectable clock for the route spacing below; tests replace both.
+_monotonic = time.monotonic
+_sleep = asyncio.sleep
+
+
+async def _await_route_spacing(execution: ModelExecution, config: Config, model: ReviewModelConfig) -> None:
+    """Honour a not-before instant that an earlier same-run call left for this route (#324).
+
+    Only the title shortlist sets one, after it used the review secondary's route,
+    so a fallback review does not land inside the same provider's token minute.
+    """
+    ready = execution.request_state(config.llm).route_not_before.get((model.provider, model.model), 0.0)
+    wait = ready - _monotonic()
+    if wait > 0:
+        await _sleep(wait)
 
 
 async def run_primary_review(
@@ -244,6 +269,7 @@ async def run_primary_review(
     )
     attempts = [primary]
     if primary.review.status in {"invalid", "unavailable"}:
+        await _await_route_spacing(delivery_execution, delivery_config, settings.secondary)
         fallback = await _review_slot(
             "secondary",
             settings.secondary,

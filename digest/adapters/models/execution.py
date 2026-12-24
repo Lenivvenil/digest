@@ -25,6 +25,8 @@ class RequestState:
     next_request_at: float = 0.0
     last_request_at: float | None = None
     unavailable_until: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Monotonic instant before which a later caller should not start on a route; set explicitly.
+    route_not_before: dict[tuple[str, str], float] = field(default_factory=dict)
     request_limit: int | None = None
     requests_attempted: int = 0
 

@@ -128,6 +128,42 @@ is optional and has different execution and completion rules. Enabling review an
 choosing compact formatting do not replace the managed
 [prepare, persist, claim and send sequence](OPERATIONS.md#persist-claim-and-send).
 
+#### Title shortlist
+
+The review packet holds at most `review.max_evidence_articles` items, while a day
+can have hundreds of eligible ones. The optional title shortlist lets one cheap
+request decide which unseen items fill the packet's ordinary places:
+
+```yaml
+review:
+  shortlist:
+    enabled: false              # default
+    max_items: 100              # titles offered, 20 to 150
+    payload_budget_chars: 13000 # weighted message size, 2000 to 13000
+```
+
+When enabled, preparation offers the first `max_items` unseen eligible titles, in
+the planner's own category-turn order, as numbered lines of title and source, with
+`review.editorial_context` as the reader's priorities. The list is cut from the tail
+until the whole request fits `payload_budget_chars`, where every non-ASCII character
+counts double; the ceiling keeps the request well below the proven 20-item review
+request. The model returns up to 30 numbers. Within each category's turn, picked
+items are offered before the queue head. Category turns, the protected oldest-unseen
+place, technical-retry reservations, closing and trial opportunities and the
+16,000-character evidence cap are unchanged, and so are the packet, its prompt,
+dispositions and checkpoint format.
+
+The request uses `review.primary` with a 25-second timeout, 512 output tokens and no
+retry, then at most one attempt on `review.secondary`. It shares pacing, cooldowns
+and the request budget with the review. It is skipped when no more than
+`max_evidence_articles` items are unseen, when fewer than 230 seconds plus the
+translation timeout remain before `PREPARATION_DEADLINE`, or when the request limit
+could not still cover three review requests and translation. The secondary attempt
+needs another 85 seconds of deadline. If it reached the review secondary's route,
+a review fallback on that route waits until 60 seconds after it finished. Any
+failure or invalid answer leaves today's packet unchanged. Unknown `review.shortlist`
+keys are rejected.
+
 ### Sources and categories
 
 Edit the runtime's `sources` list. The public example contains no private source list:
