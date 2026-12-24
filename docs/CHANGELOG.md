@@ -10,7 +10,7 @@
   items are offered first within their category's turn; category balance, the
   protected oldest place, retry, closing and trial reservations, the evidence cap,
   the packet, its prompt, dispositions and checkpoints are unchanged. The request
-  uses the review primary (25 s, 512 tokens, no retry) and at most one secondary
+  uses the review primary (25 s, 2,048 output tokens on Gemini or 512 elsewhere, no retry) and at most one secondary
   attempt, shares the review's pacing and request budget, is skipped when the
   managed deadline leaves less than 230 s plus the translation timeout, and leaves
   today's packet on any failure. A review fallback on the route the shortlist used

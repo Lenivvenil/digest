@@ -256,7 +256,8 @@ async def test_successful_shortlist_prefers_picked_identities() -> None:
     assert result.offered == len(offered) and 0 < result.payload_chars <= 13000
     (model, call), = provider.calls
     assert model == config.review.primary.model
-    assert call["max_output_tokens"] == 512 and call["request_timeout_seconds"] == 25.0
+    expected = 2048 if config.review.primary.provider == "gemini" else 512
+    assert call["max_output_tokens"] == expected and call["request_timeout_seconds"] == 25.0
     assert all(item.status == "not_presented" for item in progress.candidates.values())
     packet = plan_packet(progress, config, NOW, preferred=result.preferred)
     assert packet is not None and result.preferred <= set(_ids(packet))

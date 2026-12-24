@@ -153,7 +153,7 @@ place, technical-retry reservations, closing and trial opportunities and the
 16,000-character evidence cap are unchanged, and so are the packet, its prompt,
 dispositions and checkpoint format.
 
-The request uses `review.primary` with a 25-second timeout, 512 output tokens and no
+The request uses `review.primary` with a 25-second timeout, 2,048 output tokens for Gemini (thinking counts against the cap) or 512 elsewhere, and no
 retry, then at most one attempt on `review.secondary`. It shares pacing, cooldowns
 and the request budget with the review. It is skipped when no more than
 `max_evidence_articles` items are unseen, when fewer than 230 seconds plus the

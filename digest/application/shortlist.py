@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 SHORTLIST_DEADLINE_RESERVE_SECONDS = 230.0
 SHORTLIST_REQUEST_TIMEOUT_SECONDS = 25.0
 SHORTLIST_MAX_OUTPUT_TOKENS = 512
+# Gemini counts thinking tokens against maxOutputTokens and no thinking budget is set,
+# so its cap leaves room to reason; Groq keeps the tight cap for its per-minute budget.
+SHORTLIST_GEMINI_MAX_OUTPUT_TOKENS = 2048
 SHORTLIST_MAX_PICKS = 30
 # A review fallback on the route the shortlist used waits this long after it (Groq TPM).
 SECONDARY_ROUTE_SPACING_SECONDS = 60.0
@@ -179,7 +182,9 @@ async def _attempt(
         execution=execution,
         temperature=0.0,
         provider_override=ProviderConfig(model.provider, model.model, ["review_evidence"]),
-        max_output_tokens=SHORTLIST_MAX_OUTPUT_TOKENS,
+        max_output_tokens=(
+            SHORTLIST_GEMINI_MAX_OUTPUT_TOKENS if model.provider == "gemini" else SHORTLIST_MAX_OUTPUT_TOKENS
+        ),
         request_timeout_seconds=SHORTLIST_REQUEST_TIMEOUT_SECONDS,
         **options,
     )
