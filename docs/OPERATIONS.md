@@ -519,6 +519,22 @@ and `Single source`. Category percentages use all eligible counts; without a cat
 map, the report lists the top five sources. These counts do not establish publisher
 independence, viewpoint or disciplinary diversity, usefulness or filter-bubble reduction.
 
+A seen-versus-published section reads the saved review packets in
+`.cache/candidate_reports` planned on the same seven UTC dates. An item counts as seen
+once per window, under its latest shown category and source, and only from a packet
+for which at least one model gave an `ok`, `partial` or `abstained` answer. It counts
+as published when `.cache/seen_articles.json` records its delivery on one of those
+dates. Categories with nothing published are listed first. A date with no answered
+packet is printed as a gap (`no packet` or `no valid model answer`), never as zero.
+An unreadable packet is skipped and counted, and an unreadable delivery record leaves
+published counts unknown. The section also lists the sources with the highest and
+lowest published/seen ratios (five each, split evenly below ten sources) and the shown
+categories that got no vote on those dates. The recorded-inclusion block adds the share
+of the three most-included sources. When the reply would exceed Telegram's 4096
+characters, publishing categories are dropped from the end of the list; categories with
+nothing published are kept. Regions and viewpoints are not reported, because feeds
+carry no such fields.
+
 The separate `Feedback (14d)` section counts raw vote events, including repeated
 votes; effective source allocation still uses the latest valid vote per exact token.
 The lifecycle section and command transport are unchanged. See the

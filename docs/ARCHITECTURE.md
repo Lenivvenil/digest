@@ -222,6 +222,7 @@ owns fresh/shared execution, reservations, cache identity and hash encodings.
 | One prepared Telegram POST | `adapters/telegram/prepared.py` |
 | Apply known article coverage | `application/prepared_delivery.py:send_prepared_edition` for exact persisted prepared receipts through accounting and verified applied marking; `application/delivery.py` for legacy direct output, with feedback/catalog policy owners |
 | Feedback and approved source application | `application/feedback.py`, `application/run_state.py` |
+| Owner `/bubble` report and review exposure | `presentation/bubble.py`, `application/review_exposure.py`, `domain/editorial/exposure.py` |
 | Discovery and external investigation | `application/discovery.py`; `post_delivery.py`, `irritator/evidence_stage.py` |
 | Optional source reading and technical handoff | [reader](../digest/source_reading/brief.py), [state and wire projection](../digest/source_reading/state.py), [candidate-bound preparation](../digest/source_reading/preparation.py) |
 | Optional immutable reconciliation, operation and Git barrier | [reconciliation input](../digest/source_reading/reconciliation.py), [operation](../digest/source_reading/operation.py), [checkpoint](../digest/source_reading/checkpoint.py) |

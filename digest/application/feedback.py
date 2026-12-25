@@ -85,6 +85,7 @@ def _command_reply(command: str, store: FeedbackStore, cache_dir: str) -> str:
         load_stats(cache_dir),
         load_source_state(cache_dir),
         category_map=load_source_category_map(cache_dir) or None,
+        cache_dir=cache_dir,
     )[:TELEGRAM_TEXT_LIMIT]
 
 
