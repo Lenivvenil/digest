@@ -92,7 +92,8 @@ def test_held_report_for_unconfirmed_unapplied_receipts(tmp_path: Path, state: s
 
 @pytest.mark.parametrize(
     ("state", "confirmed", "applied", "reason"),
-    [("partial", 1, False, "confirmed chunks"), ("failed", 0, True, "already applied")],
+    [("partial", 1, False, "confirmed chunks"), ("unknown", 0, True, "already applied"),
+     ("sending", 0, True, "already applied")],
 )
 def test_held_report_names_holds_resolve_refuses(
     tmp_path: Path, state: str, confirmed: int, applied: bool, reason: str,
@@ -366,3 +367,20 @@ def test_resolution_inputs_require_the_resolve_phase() -> None:
 
     with pytest.raises(ValueError, match="require --edition-phase resolve"):
         validate_cli(parse_args(["--outcome", "delivered"]))
+
+
+@pytest.mark.parametrize("outcome", ["not_delivered", "delivered"])
+def test_rejected_first_chunk_applied_with_empty_coverage_is_resolvable(
+    tmp_path: Path, no_transport: AsyncMock, outcome: str,
+) -> None:
+    # A 4xx on the first chunk of a main-only edition leaves `failed`, nothing confirmed and
+    # `applied: true`; the sender's accounting counted nothing, so the operator can still decide.
+    manifest, ready, claim = prepare(tmp_path, long=True)
+    receipts(tmp_path, ready, claim, "failed", applied=True)
+    report = prepared_delivery.held_report(cache_dir=tmp_path, now=NOW)
+    assert report["resolvable"] is True and report["applied"] is True
+    summary = resolve(tmp_path, ready, claim, outcome)
+    expected = len(manifest["articles"]) if outcome == "delivered" else 0
+    assert summary["status"] == "confirmed" and summary["applied_articles"] == expected
+    assert len(seen(tmp_path)) == expected
+    no_transport.assert_not_called()

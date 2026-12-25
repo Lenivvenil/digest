@@ -486,10 +486,12 @@ def _resolution_refusal(
     """Return why resolve cannot handle this prepared hold, or an empty string."""
     if resolution is not None:
         return "an operator resolution already exists"
-    if receipts is not None and receipts.applied:
-        return "receipts are already applied"
     if receipts is not None and receipts.confirmed:
         return "receipts hold confirmed chunks; inspect accounting manually"
+    # A definite rejection of the first chunk (`failed`, nothing confirmed) is applied with empty
+    # coverage: the sender's accounting returns before any read or write, so nothing was counted.
+    if receipts is not None and receipts.applied and receipts.state != "failed":
+        return "receipts are already applied"
     if isinstance(data, (SupplementEdition, NativeSupplementEdition)):
         from digest.application.supplement import verify_fragment_reservation
 
