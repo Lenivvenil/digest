@@ -274,7 +274,8 @@ It prints one JSON object and exits 0. When the edition is not held the object i
 `ready_sha256`, `claim_sha256`, `claim_created_at`, `hours_since_claim`,
 `receipt_state` (`absent` without receipts), `attempted`, `confirmed_chunks`
 (both `null` without receipts), `total_payloads`, `applied`, `resolution`
-(`absent` or `unfinalized`), `resolvable` and `reason`. A legacy compact hold reports
+(`absent` or `unfinalized`), `resolvable`, `reason`, `max_delivered_chunks` and
+`resolve_not_before`. A legacy compact hold reports
 `"hold": "legacy_compact_issue"` and is never resolvable here.
 
 ### Find the evidence
@@ -289,6 +290,12 @@ It prints one JSON object and exits 0. When the edition is not held the object i
 
 Chunks are sent strictly in order and sending stops at the first failure, so the
 visible messages are always the first N chunks.
+
+Two limits protect against a wrong reading. Resolve refuses a claim younger than one
+hour (`resolve_not_before`), so it can never race a send that is still running. And N
+may not exceed `max_delivered_chunks`: any number when no receipts were persisted, 0
+after a definite rejection (`failed`), and at most `attempted` for `sending` or
+`unknown`. If the chat shows more than that, stop and inspect by hand.
 
 ### Decide
 

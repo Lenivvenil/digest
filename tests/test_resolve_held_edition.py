@@ -74,7 +74,8 @@ def test_held_report_for_claim_without_receipts(tmp_path: Path) -> None:
         "ready_sha256": ready, "claim_sha256": claim, "claim_created_at": NOW.isoformat(),
         "hours_since_claim": 30.0, "receipt_state": "absent", "attempted": None, "confirmed_chunks": None,
         "total_payloads": len(manifest["payloads"]), "applied": None, "resolution": "absent",
-        "resolvable": True, "reason": "",
+        "resolvable": True, "reason": "", "max_delivered_chunks": len(manifest["payloads"]),
+        "resolve_not_before": (NOW + timedelta(hours=1)).isoformat(),
     }
     assert snapshot(tmp_path) == before
 
@@ -304,7 +305,7 @@ async def test_supplement_slot_is_closed_without_fabricated_proof(
     assert chunks is None or 1 <= chunks < total
     prepared_delivery.resolve_held_edition(
         ready, claim, outcome=outcome.split("_")[0] if chunks else outcome, delivered_chunks=chunks,
-        note="Compared the chat with the ready payloads.", config=sender_config(), now=now,
+        note="Compared the chat with the ready payloads.", config=sender_config(), now=now + timedelta(hours=2),
     )
     saved = json.loads(Path(pending.attempt).read_text())
     if outcome in {"delivered", "partial_before"}:
@@ -314,7 +315,7 @@ async def test_supplement_slot_is_closed_without_fabricated_proof(
     else:
         assert saved["supplement_status"] == "archive_only"
         assert saved["supplement_reason"] == "held_edition_resolved_undelivered"
-    assert edition.inspect_edition(now=now)[2] == "confirmed"
+    assert edition.inspect_edition(now=now + timedelta(hours=2))[2] == "confirmed"
     from digest.application.supplement import pending_fragment
 
     assert pending_fragment("digests", now.date() + timedelta(days=1), now=now)[1] == "no_pending_fragment"
@@ -332,7 +333,8 @@ async def test_supplement_reservation_mismatch_is_refused(tmp_path: Path, monkey
     assert prepared_delivery.held_report(now=now)["resolvable"] is False
     with pytest.raises(ValueError, match="supplement reservation"):
         prepared_delivery.resolve_held_edition(
-            ready, claim, outcome="not_delivered", delivered_chunks=None, note="n", config=sender_config(), now=now,
+            ready, claim, outcome="not_delivered", delivered_chunks=None, note="n", config=sender_config(),
+            now=now + timedelta(hours=2),
         )
     assert not Path(".cache", RESOLUTION).exists()
 
@@ -369,18 +371,70 @@ def test_resolution_inputs_require_the_resolve_phase() -> None:
         validate_cli(parse_args(["--outcome", "delivered"]))
 
 
-@pytest.mark.parametrize("outcome", ["not_delivered", "delivered"])
 def test_rejected_first_chunk_applied_with_empty_coverage_is_resolvable(
-    tmp_path: Path, no_transport: AsyncMock, outcome: str,
+    tmp_path: Path, no_transport: AsyncMock,
 ) -> None:
     # A 4xx on the first chunk of a main-only edition leaves `failed`, nothing confirmed and
-    # `applied: true`; the sender's accounting counted nothing, so the operator can still decide.
-    manifest, ready, claim = prepare(tmp_path, long=True)
+    # `applied: true`; the sender's accounting counted nothing and stopped, so only 0 is true.
+    _, ready, claim = prepare(tmp_path, long=True)
     receipts(tmp_path, ready, claim, "failed", applied=True)
     report = prepared_delivery.held_report(cache_dir=tmp_path, now=NOW)
-    assert report["resolvable"] is True and report["applied"] is True
-    summary = resolve(tmp_path, ready, claim, outcome)
-    expected = len(manifest["articles"]) if outcome == "delivered" else 0
-    assert summary["status"] == "confirmed" and summary["applied_articles"] == expected
-    assert len(seen(tmp_path)) == expected
+    assert report["resolvable"] is True and report["applied"] is True and report["max_delivered_chunks"] == 0
+    before = snapshot(tmp_path)
+    with pytest.raises(ValueError, match="exceed what the persisted receipts allow"):
+        resolve(tmp_path, ready, claim, "delivered")
+    assert snapshot(tmp_path) == before
+    summary = resolve(tmp_path, ready, claim, "not_delivered")
+    assert summary["status"] == "confirmed" and summary["applied_articles"] == 0 and not seen(tmp_path)
     no_transport.assert_not_called()
+
+
+def test_unknown_receipts_bound_the_prefix_to_the_attempted_chunk(tmp_path: Path) -> None:
+    manifest, ready, claim = prepare(tmp_path, long=True)
+    assert len(manifest["payloads"]) > 2
+    receipts(tmp_path, ready, claim, "unknown", attempted=1)
+    before = snapshot(tmp_path)
+    with pytest.raises(ValueError, match="exceed what the persisted receipts allow"):
+        resolve(tmp_path, ready, claim, "partial", 2)
+    assert snapshot(tmp_path) == before
+    assert resolve(tmp_path, ready, claim, "partial", 1)["delivered_chunks"] == 1
+
+
+def test_young_claim_is_refused_so_a_live_sender_cannot_be_raced(tmp_path: Path) -> None:
+    _, ready, claim = prepare(tmp_path, long=True)
+    before = snapshot(tmp_path)
+    with pytest.raises(ValueError, match="younger than the resolve floor"):
+        resolve(tmp_path, ready, claim, "not_delivered", now=NOW + timedelta(minutes=59))
+    assert snapshot(tmp_path) == before
+    assert resolve(tmp_path, ready, claim, "not_delivered", now=NOW + timedelta(hours=1))["status"] == "confirmed"
+
+
+def test_corrupt_stats_refuse_before_any_resolution_write(tmp_path: Path) -> None:
+    _, ready, claim = prepare(tmp_path, long=True)
+    (tmp_path / "source_stats.json").write_text("{not json")
+    with pytest.raises(Exception):
+        resolve(tmp_path, ready, claim, "delivered")
+    assert not (tmp_path / RESOLUTION).exists()
+
+
+@pytest.mark.asyncio
+async def test_sender_stops_before_accounting_when_a_resolution_appears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest, ready, claim = prepare(tmp_path, long=True)
+    calls = 0
+
+    async def send_and_race(*args: Any, **kwargs: Any) -> tuple[str, int]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            (tmp_path / RESOLUTION).write_text("{}")
+        return "sent", calls
+
+    monkeypatch.setattr(prepared_delivery, "send_prepared_chunk", send_and_race)
+    with pytest.raises(ValueError, match="resolved by operator attestation"):
+        await prepared_delivery.send_prepared_edition(ready, claim, config=sender_config(), cache_dir=tmp_path,
+                                                      now=NOW)
+    assert not seen(tmp_path)
+    stored = json.loads((tmp_path / edition.RECEIPTS_FILE).read_text())
+    assert stored["applied"] is False

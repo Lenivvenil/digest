@@ -10,8 +10,12 @@
   with a required note) in an exclusive `.cache/edition_resolution.json` marked as
   attestation, not transport evidence. It applies accounting once, only for articles
   fully inside that prefix, closes a reserved supplement, and only then marks itself
-  applied. It handles a claim with no receipts, or receipts with no confirmed chunk
-  that are not applied; anything else is refused. A finalized resolution counts as a
+  applied. It handles a claim with no receipts, receipts with no confirmed chunk that
+  are not applied, and a rejected first chunk (`failed`, nothing confirmed, applied with
+  nothing counted); anything else is refused. It refuses a claim younger than one hour
+  and an attested prefix beyond what the receipts allow (0 after `failed`, at most
+  `attempted` otherwise), and the sender rechecks for a resolution before accounting
+  and before its applied marker. A finalized resolution counts as a
   finished claim for inspection and the next day's preparation, never for claim or
   send. An unfinalized one keeps the edition held. Refs #337.
 - Read numbers in a translation by the target language. In Russian and other

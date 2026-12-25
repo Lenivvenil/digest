@@ -51,6 +51,9 @@ if TYPE_CHECKING:
     from digest.config import Config
 
 _DISPATCH_SECONDS = 30.0
+# A live sender finishes within the dispatch timeout plus the runtime's persist steps; resolve
+# waits far beyond that so an operator can never race a send still in progress.
+RESOLVE_MIN_CLAIM_AGE = timedelta(hours=1)
 logger = logging.getLogger(__name__)
 
 
@@ -289,6 +292,7 @@ async def send_prepared_edition(
     receipts = Receipts(SCHEMA_VERSION, ready_sha, claim_sha, "sending", 0, [], False)
     path = cache / RECEIPTS_FILE
     storage.write_record(path, asdict(receipts), exclusive=True)
+    _refuse_resolved(cache)
     async with httpx.AsyncClient(follow_redirects=False) as client:
         try:
             async with asyncio.timeout(_DISPATCH_SECONDS):
@@ -322,6 +326,7 @@ async def send_prepared_edition(
         raise ValueError("Terminal receipt is missing; application blocked.")
     data, _ = storage.load_edition(cache / READY_FILE, owner, instant, expected_ready_sha256)
     storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    _refuse_resolved(cache)
     _apply_receipt(data, restored, config, cache)
 
     # Accounting is not replayable. Recheck original bindings before finalization.
@@ -334,11 +339,17 @@ async def send_prepared_edition(
         from digest.application.supplement import consume_fragment
 
         consume_fragment(data, ready_sha, restored)
+    _refuse_resolved(cache)
     restored.applied = True
     applied_sha = storage.content_sha256(storage.canonical_bytes(asdict(restored)))
     if storage.write_record(path, asdict(restored)) != applied_sha:
         raise ValueError("Applied receipt readback differs from intended bytes; inspect retained state.")
     return project_result(data, restored)
+
+
+def _refuse_resolved(cache: Path) -> None:
+    if storage.exists(cache / RESOLUTION_FILE):
+        raise ValueError("Edition was resolved by operator attestation; automatic replay is blocked.")
 
 
 def _apply_receipt(data: Edition, receipts: Receipts, config: Config, cache: Path) -> None:
@@ -480,6 +491,29 @@ def inspect_edition(
 _LEGACY_HELD = {"reserved", "sending", "partial", "unknown"}
 
 
+def _attestable_prefix(receipts: Receipts | None, total: int) -> int:
+    """Largest delivered prefix the persisted transport evidence still allows.
+
+    Absent receipts may mean the runner died before persisting them, so any prefix is possible.
+    Persisted receipts record one sender: a definite rejection (`failed`) stopped it with nothing
+    delivered, and `sending`/`unknown` cannot have gone past the attempted chunk.
+    """
+    if receipts is None:
+        return total
+    if receipts.state == "failed":
+        return 0
+    return min(receipts.attempted, total)
+
+
+def _preload_accounting_state(config: Config, cache: Path) -> None:
+    """Strictly read every accounting input before the resolution's first write."""
+    from digest.adapters.storage.sources import load_source_state, load_stats
+
+    load_stats(str(cache), strict=True)
+    if config.adaptive.enabled:
+        load_source_state(str(cache), strict=True)
+
+
 def _resolution_refusal(
     data: Edition, ready_sha: str, receipts: Receipts | None, resolution: Resolution | None,
 ) -> str:
@@ -545,6 +579,8 @@ def held_report(*, cache_dir: str | Path = ".cache", now: datetime | None = None
         "resolution": "unfinalized" if resolution is not None else "absent",
         "resolvable": not refusal,
         "reason": refusal,
+        "max_delivered_chunks": _attestable_prefix(receipts, len(data.payloads)),
+        "resolve_not_before": (parse_instant(claim.claimed_at) + RESOLVE_MIN_CLAIM_AGE).isoformat(),
     }
 
 
@@ -577,7 +613,11 @@ def resolve_held_edition(
     if status != "held":
         raise ValueError(f"Only a held edition can be resolved (status {status}); publishing blocked.")
     data, ready_sha = storage.load_edition(cache / READY_FILE, owner, instant, expected_ready_sha256)
-    _, claim_sha = storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    claim, claim_sha = storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    if instant - parse_instant(claim.claimed_at) < RESOLVE_MIN_CLAIM_AGE:
+        raise ValueError(
+            "Claim is younger than the resolve floor; a sender may still be running; publishing blocked."
+        )
     total = len(data.payloads)
     receipts = storage.load_receipts(cache, ready_sha, claim_sha, total, owner_sha)
     resolution = storage.load_resolution(cache, ready_sha, claim_sha, total, owner_sha)
@@ -585,6 +625,12 @@ def resolve_held_edition(
     if refusal:
         raise ValueError(f"Held edition cannot be resolved: {refusal}; publishing blocked.")
     prefix = resolution_prefix(outcome, delivered_chunks, total)
+    bound = _attestable_prefix(receipts, total)
+    if prefix > bound:
+        raise ValueError(
+            f"Attested {prefix} chunks exceed what the persisted receipts allow ({bound}); publishing blocked."
+        )
+    _preload_accounting_state(config, cache)
     record = Resolution(
         SCHEMA_VERSION, RESOLUTION_KIND, False, ready_sha, claim_sha,
         storage.file_sha256(cache / RECEIPTS_FILE), owner_sha, outcome, prefix, total, note,
