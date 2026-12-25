@@ -28,6 +28,9 @@ _LABELS = {
         ),
         "feedback_plain": "Votes are processed on digest runs; private owner chat only.",
         "fallback": "Or send /vote g {hash} (good) or /vote b {hash} (bad).",
+        "feedback_links": "After voting, press Start; the vote counts in the next edition.",
+        "vote_g": "👍 Useful",
+        "vote_b": "👎 Not useful",
         "irritator": "Irritator",
     },
     "ru": {
@@ -37,10 +40,16 @@ _LABELS = {
         ),
         "feedback_plain": "Оценки обрабатываются при запусках дайджеста; только личный чат владельца.",
         "fallback": "Или отправьте /vote g {hash} (полезно) либо /vote b {hash} (неполезно).",
+        "feedback_links": "После оценки нажмите Start, и голос учтётся в следующем выпуске.",
+        "vote_g": "👍 Полезно",
+        "vote_b": "👎 Мимо",
         "irritator": "Раздражатор",
     },
 }
 _SPLIT_LIMIT = 3800
+_BLOCK_SEPARATOR = "\n\n"
+_VOTE_GAP = "\u00a0" * 3
+_LINKABLE_URL = re.compile(r"https?://[^\s/?#\x00-\x1f\x7f]+[^\s\x00-\x1f\x7f]*")
 
 # Private Use Area sentinels for safe markdown conversion
 _BOLD_OPEN = "\ue000"
@@ -97,6 +106,11 @@ def escape_markdownv2(text: str) -> str:
     return re.sub(r"([\\_*\[\]()~`>#\+\-=|{}.!])", r"\\\1", text)
 
 
+def escape_markdownv2_url(url: str) -> str:
+    """Escape the destination of an inline MarkdownV2 link: only backslash and closing parenthesis."""
+    return url.replace("\\", "\\\\").replace(")", "\\)")
+
+
 def to_markdownv2(text: str) -> str:
     """Convert standard Markdown to Telegram MarkdownV2 format."""
     # 1. Protect links: [text](url) → sentinel placeholders
@@ -104,7 +118,7 @@ def to_markdownv2(text: str) -> str:
 
     def _protect_link(m: re.Match[str]) -> str:
         link_text = escape_markdownv2(m.group(1))
-        url = m.group(2).replace("\\", "\\\\").replace(")", "\\)")
+        url = escape_markdownv2_url(m.group(2))
         links.append((link_text, url))
         return f"{_LINK_PH_OPEN}{len(links) - 1}{_LINK_PH_CLOSE}"
 
@@ -206,7 +220,7 @@ def render_article_card(
     """Render the existing card copy and optional deep-link vote keyboard."""
     vote_token = article_vote_token(article_hash(title, link), "full32")
     title_esc = escape_markdownv2(title)
-    url_esc = link.replace("\\", "\\\\").replace(")", "\\)")
+    url_esc = escape_markdownv2_url(link)
     source_esc = escape_markdownv2(source)
     cat_esc = escape_markdownv2(category)
     summary_esc = escape_markdownv2(summary)
@@ -242,6 +256,89 @@ def render_compact_issue(
     return publication.chunks, publication.articles
 
 
+@dataclass(frozen=True)
+class _CompactBlock:
+    """One delivery unit: plain ``body`` text between encoded ``head`` and ``tail`` markup.
+
+    Only the body may be cut; the head stays in the first message and the tail in the last.
+    """
+
+    body: str
+    head: str = ""
+    tail: str = ""
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _card_block(article: ArticleSummary, full_hash: str, username: str, labels: dict[str, str]) -> _CompactBlock:
+    """Bold linked title, italic category/source line, plain body, then the card's own votes."""
+    visible = article.title if article.title.strip() else article.link
+    if not visible:
+        raise ValueError("Compact card has neither a title nor a link.")
+    title = escape_markdownv2(visible)
+    head = [f"*[{title}]({escape_markdownv2_url(article.link)})*"]
+    if not _LINKABLE_URL.fullmatch(article.link):
+        # Telegram may reject an inline link to an unusual address; keep it visible as plain text.
+        head = [f"*{title}*"] + ([escape_markdownv2(article.link)] if article.link and visible != article.link else [])
+    byline = " \u00b7 ".join(part for part in (article.category, article.source) if part.strip())
+    if byline:
+        head.append(f"_{escape_markdownv2(byline)}_")
+    token = article_vote_token(full_hash, "full32")
+    if username:
+        votes = _VOTE_GAP.join(
+            f"[{escape_markdownv2(labels['vote_' + kind])}]"
+            f"({escape_markdownv2_url(f'https://t.me/{username}?start=vote_{kind}_{token}')})"
+            for kind in ("g", "b")
+        )
+    else:
+        votes = escape_markdownv2(f"[{token}]")
+    heading = "\n".join(head)
+    return _CompactBlock(article.summary, heading + "\n" if article.summary else heading, "\n" + votes)
+
+
+def _pack_blocks(
+    blocks: Sequence[_CompactBlock], limit: int,
+) -> tuple[list[str], list[tuple[int, ...]], list[tuple[int, int]]]:
+    """Fill messages with whole blocks; only an oversize block's body is cut.
+
+    Separators trail the preceding message, so joining all messages reproduces the
+    whole encoded issue exactly. Each message reserves room for that separator.
+    Returns the messages, each block's covering message indices and its encoded span.
+    """
+    capacity = limit - len(_BLOCK_SEPARATOR)
+    messages: list[str] = []
+    coverage: list[tuple[int, ...]] = []
+    spans: list[tuple[int, int]] = []
+    joined = 0
+    for block in blocks:
+        whole = block.head + escape_markdownv2(block.body) + block.tail
+        if messages:
+            joined += len(_BLOCK_SEPARATOR)
+        if messages and _units(messages[-1] + _BLOCK_SEPARATOR + whole) <= capacity:
+            messages[-1] += _BLOCK_SEPARATOR + whole
+            coverage.append((len(messages) - 1,))
+        else:
+            if messages:
+                messages[-1] += _BLOCK_SEPARATOR
+            if _units(whole) <= capacity:
+                pieces = [whole]
+            else:
+                budget = capacity - _units(block.head) - _units(block.tail)
+                if budget < 4:
+                    raise ValueError("Compact card title or URL exceeds the Telegram message budget with its votes.")
+                pieces = split_supplement(block.body, escape_markdownv2, budget)
+                pieces[0] = block.head + pieces[0]
+                pieces[-1] += block.tail
+            first = len(messages)
+            messages.extend(pieces)
+            coverage.append(tuple(range(first, len(messages))))
+        spans.append((joined, joined + len(whole)))
+        joined += len(whole)
+    return messages, coverage, spans
+
+
 def render_compact_publication(
     articles: list[ArticleSummary],
     config: Any,
@@ -250,97 +347,55 @@ def render_compact_publication(
     *,
     synthesis: SynthesisPlacement | None = None,
 ) -> CompactPublication:
-    """Prepare every chunk and map escaped article ranges before dispatch."""
-    username = getattr(config.telegram, "bot_username", "")
-    parts: list[str] = []
-    ranges: list[_IssueArticleRange] = []
-    supplement_span = None
-    synthesis_span = None
-    offset = 0
+    """Prepare every message and map each card, comparison and supplement to its messages before dispatch.
 
-    def append_block(text: str) -> tuple[int, int]:
-        nonlocal offset
-        if parts:
-            offset += 2
-        encoded = escape_markdownv2(text)
-        span = offset, offset + len(encoded)
-        parts.append(text)
-        offset = span[1]
-        return span
+    Cards are MarkdownV2 blocks with their vote links inside the text; there is no
+    reply keyboard. Comparison, supplement and footer stay plain escaped text.
+    """
+    username = getattr(config.telegram, "bot_username", "")
+    labels = _labels(config)
+    blocks: list[_CompactBlock] = []
+    ranges: list[_IssueArticleRange] = []
+    card_blocks: list[int] = []
+    supplement_block = synthesis_block = None
 
     if supplement is not None and not 0 <= supplement.before_article <= len(articles):
         raise ValueError("Invalid supplement publication position.")
     if synthesis is not None and not 0 <= synthesis.before_article <= len(articles):
         raise ValueError("Invalid synthesis publication position.")
-    for index, article in enumerate(articles, 1):
-        if synthesis is not None and synthesis.before_article == index - 1:
-            synthesis_span = append_block(synthesis.text)
-        if supplement is not None and supplement.before_article == index - 1:
-            supplement_span = append_block(supplement.text)
+    for index in range(len(articles) + 1):
+        if synthesis is not None and synthesis.before_article == index:
+            synthesis_block = len(blocks)
+            blocks.append(_CompactBlock(synthesis.text))
+        if supplement is not None and supplement.before_article == index:
+            supplement_block = len(blocks)
+            blocks.append(_CompactBlock(supplement.text))
+        if index == len(articles):
+            break
+        article = articles[index]
         full_hash = article_hash(article.title, article.link)
-        block = f"{index}. {article.title}\n{article.summary}\n{article.source}\n{article.link}"
-        if not username:
-            block += f"\n[{article_vote_token(full_hash, 'full32')}]"
-        start, end = append_block(block)
-        ranges.append(_IssueArticleRange(start, end, full_hash, article.source))
-
-    if synthesis is not None and synthesis.before_article == len(articles):
-        synthesis_span = append_block(synthesis.text)
-    if supplement is not None and supplement.before_article == len(articles):
-        supplement_span = append_block(supplement.text)
+        card_blocks.append(len(blocks))
+        blocks.append(_card_block(article, full_hash, username, labels))
+        ranges.append(_IssueArticleRange(0, 0, full_hash, article.source))
 
     footer = [notice] if notice else []
     if articles:
-        labels = _labels(config)
-        footer.append(labels["feedback"] if username else labels["feedback_plain"])
-        if not username:
-            footer.append(labels["fallback"].format(hash="HASH"))
-    if footer:
-        parts.append("\n".join(footer))
-    encoded_chunks = split_supplement("\n\n".join(parts), escape_markdownv2, _SPLIT_LIMIT)
-    chunks = [_IssueChunk(text) for text in encoded_chunks]
-    chunk_ranges: list[tuple[int, int]] = []
-    offset = 0
-    for chunk in chunks:
-        chunk_ranges.append((offset, offset + len(chunk.text)))
-        offset += len(chunk.text)
-
-    for index, article_range in enumerate(ranges, 1):
-        article_range.covering_chunks = tuple(
-            chunk_index
-            for chunk_index, (start, end) in enumerate(chunk_ranges)
-            if start < article_range.end and article_range.start < end
-        )
         if username:
-            final_chunk = chunks[article_range.covering_chunks[-1]]
-            if final_chunk.reply_markup is None:
-                final_chunk.reply_markup = {"inline_keyboard": []}
-            vote_token = article_vote_token(article_range.full_hash, "full32")
-            final_chunk.reply_markup["inline_keyboard"].append(
-                [
-                    {"text": f"{index}👍", "url": f"https://t.me/{username}?start=vote_g_{vote_token}"},
-                    {"text": f"{index}👎", "url": f"https://t.me/{username}?start=vote_b_{vote_token}"},
-                ]
-            )
+            footer.append(labels["feedback_links"])
+        else:
+            footer.extend([labels["feedback_plain"], labels["fallback"].format(hash="HASH")])
+    if footer:
+        blocks.append(_CompactBlock("\n".join(footer)))
+    messages, coverage, spans = _pack_blocks(blocks, _SPLIT_LIMIT)
+    chunks = [_IssueChunk(text) for text in messages]
+    for article_range, block_index in zip(ranges, card_blocks, strict=True):
+        article_range.start, article_range.end = spans[block_index]
+        article_range.covering_chunks = coverage[block_index]
     supplement_coverage = None
     if supplement is not None:
-        assert supplement_span is not None
-        supplement_coverage = SupplementCoverage(
-            supplement.fragment_id,
-            tuple(
-                index
-                for index, (start, end) in enumerate(chunk_ranges)
-                if start < supplement_span[1] and supplement_span[0] < end
-            ),
-        )
-    synthesis_coverage = None
-    if synthesis is not None:
-        assert synthesis_span is not None
-        synthesis_coverage = tuple(
-            index
-            for index, (start, end) in enumerate(chunk_ranges)
-            if start < synthesis_span[1] and synthesis_span[0] < end
-        )
+        assert supplement_block is not None
+        supplement_coverage = SupplementCoverage(supplement.fragment_id, coverage[supplement_block])
+    synthesis_coverage = coverage[synthesis_block] if synthesis_block is not None else None
     return CompactPublication(chunks, ranges, supplement_coverage, synthesis_coverage)
 
 

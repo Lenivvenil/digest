@@ -227,30 +227,21 @@ async def test_optional_fragment_failure_before_freeze_preserves_main_and_closer
             await present_preparation(accepted, config, execution=ModelExecution(), publication_date=day)
         )
     manifest = json.loads(Path(".cache", READY_FILE).read_text())
-    assert manifest["schema"] == 2 and len(manifest["articles"]) == 2
     assert [item["card"]["title"] for item in manifest["articles"]] == [snapshot.top_articles[0].title, closer.title]
     assert result.markdown_saved
+    if omission == "split_closer":
+        # Placement no longer cuts a card: the whole closer moves after the fragment, which stays included.
+        assert manifest["schema"] == 3
+        fragment_chunks = manifest["supplement"]["coverage"]["covering_chunks"]
+        closer_chunks = manifest["articles"][-1]["covering_chunks"]
+        assert len(fragment_chunks) == len(closer_chunks) == 1 and closer_chunks[0] > fragment_chunks[0]
+        assert json.loads(Path(pending.attempt).read_text())["supplement_status"] != "archive_only"
+        return
+    assert manifest["schema"] == 2 and len(manifest["articles"]) == 2
     if omission != "corrupt_projection":
         record = json.loads(Path(pending.attempt).read_text())
         assert record["supplement_status"] == "archive_only"
         assert record["supplement_reason"] == "supplement_rendering_failed"
-        if omission == "split_closer":
-            from digest.presentation.telegram import SupplementPlacement, render_compact_publication
-
-            cards = [ArticleSummary(**item["card"]) for item in manifest["articles"]]
-            plain = render_compact_publication(cards, config, "Current notice")
-            shifted = render_compact_publication(
-                cards,
-                config,
-                "Current notice",
-                SupplementPlacement(
-                    pending.fragment.fragment_id,
-                    pending.fragment.text,
-                    1,
-                ),
-            )
-            assert plain.articles[-1].covering_chunks == (0,)
-            assert shifted.articles[-1].covering_chunks == (0, 1)
     else:
         assert manifest["presentation_metadata"]["supplement"]["status"] == "unverified_pending_fragment"
 
@@ -756,9 +747,10 @@ async def test_selected_closing_is_final_identical_card_in_archive_and_frozen_ed
     assert set(closing["card"]) == {"title", "link", "source", "category", "summary"}
     assert len(closing["covering_chunks"]) == 1
     chunk = frozen["payloads"][closing["covering_chunks"][0]]["text"]
-    assert escape_markdownv2(presented.summary) in chunk and escape_markdownv2(card.link) in chunk
-    buttons = frozen["payloads"][closing["covering_chunks"][-1]]["reply_markup"]["inline_keyboard"]
-    assert buttons[-1][0]["url"].endswith(f"vote_g_{closing['full_hash']}")
+    assert escape_markdownv2(presented.summary) in chunk and f"]({card.link})*" in chunk
+    assert all("reply_markup" not in payload for payload in frozen["payloads"])
+    votes = chunk.rsplit(escape_markdownv2(presented.summary), 1)[1]
+    assert f"?start=vote_g_{closing['full_hash']})" in votes and f"?start=vote_b_{closing['full_hash']})" in votes
     ready_bytes = Path(".cache", READY_FILE).read_bytes()
     config.translation = SimpleNamespace(enabled=True)
     config.radar.language = "ru"
@@ -854,6 +846,7 @@ async def test_closing_alone_does_not_create_a_filler_edition(
 @pytest.mark.parametrize("failure", ["unknown_feed", "long_closing", "credit_crosses_boundary"])
 async def test_unattributable_closing_is_omitted_and_only_unchanged_main_is_delivered(
     setup: tuple[SimpleNamespace, PreparationSnapshot],
+    monkeypatch: pytest.MonkeyPatch,
     failure: str,
 ) -> None:
     execution = ModelExecution()
@@ -862,11 +855,14 @@ async def test_unattributable_closing_is_omitted_and_only_unchanged_main_is_deli
     from digest.radar.collector import article_hash
 
     config, original = setup
-    title = "Closing " + "long " * 900 if failure == "long_closing" else "Closing"
-    card = ArticleSummary(title, "https://www.england.nhs.uk/good", "Closing source", "World", "Volunteers helped.")
+    # A card is cut only when it alone exceeds one message; its credit then spans messages.
+    # Review reasons cap summaries at 600 characters, so the message budget shrinks instead.
+    monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 700)
+    padding = {"long_closing": " long" * 100, "credit_crosses_boundary": " Evidence" * 40}.get(failure, "")
+    card = ArticleSummary(
+        "Closing", "https://www.england.nhs.uk/good", "Closing source", "World", "Volunteers helped." + padding,
+    )
     feed = "https://www.england.nhs.uk/unknown-feed/" if failure == "unknown_feed" else NHS_FEED
-    if failure == "credit_crosses_boundary":
-        original = replace(original, top_articles=[replace(original.top_articles[0], title="Evidence " * 398)])
     snapshot = bound_snapshot(original, card, closing_feed=feed)
     decision = snapshot.closing
     assert decision is not None
@@ -1019,7 +1015,9 @@ async def test_main_credit_crossing_chunk_boundary_holds_accepted_work_without_d
     from digest.delivery.telegram import _render_compact_issue
 
     config, original = setup
-    card = replace(original.top_articles[0], title="Evidence " * 406)
+    # Review reasons cap summaries at 600 characters, so the message budget shrinks instead.
+    monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 700)
+    card = replace(original.top_articles[0], summary="Evidence " * 42)
     snapshot = bound_snapshot(replace(original, top_articles=[card]), main_feed=NHS_FEED)
     _, uncredited = _render_compact_issue([card], config, original.combined)
     _, credited = _render_compact_issue(
@@ -1274,7 +1272,7 @@ async def test_synthesis_is_bound_archived_and_frozen_without_sender_dependency(
     assert shown["status"] == "included"
     assert shown["text"] in frozen.archive.read_text()
     assert len(ready["payloads"]) == len(baseline.chunks) == 1
-    assert ready["payloads"][0]["reply_markup"] == baseline.chunks[0].reply_markup
+    assert ready["payloads"][0].get("reply_markup") == baseline.chunks[0].reply_markup is None
     assert [item["card"] for item in ready["articles"]] == [asdict(card) for card in accepted.snapshot.top_articles]
     assert all(item["covering_chunks"] == [0] for item in ready["articles"])
     assert not any("synthesis" in reference for reference in ready["checkpoint_refs"])
@@ -1645,9 +1643,33 @@ def test_synthesis_full_gate_rejects_each_changed_delivery_obligation(change: st
 
         candidate = replace(candidate, supplement=SupplementCoverage("changed", (0,)))
     elif change == "keyboard":
-        candidate.chunks[0].reply_markup = None
+        candidate.chunks[0].reply_markup = {"inline_keyboard": []}
     else:
         candidate = replace(candidate, synthesis=(0, 1) if change == "split_synthesis" else None)
+    assert not _same_synthesis_layout(baseline, candidate)
+
+
+def test_synthesis_gate_catches_vote_links_moving_to_another_message() -> None:
+    """Votes live in card text now, so only card coverage reveals a shifted vote."""
+    from digest.config import TelegramConfig
+    from digest.edition_runtime import _same_synthesis_layout
+    from digest.presentation.telegram import SynthesisPlacement, render_compact_publication
+
+    config = fixture_config()
+    config.telegram = TelegramConfig(bot_username="test_bot", delivery_mode="compact")
+    cards = [
+        ArticleSummary("A", "https://example.com/a", "A", "Tech", "a" * 3000),
+        ArticleSummary("B", "https://example.com/b", "B", "Tech", "Short description"),
+        ArticleSummary("C", "https://example.com/c", "C", "Tech", "c" * 2000),
+    ]
+    baseline = render_compact_publication(cards, config, "")
+    candidate = render_compact_publication(cards, config, "", synthesis=SynthesisPlacement("Comparison " * 60, 1))
+    assert len(baseline.chunks) == len(candidate.chunks) == 2
+    assert all(chunk.reply_markup is None for chunk in (*baseline.chunks, *candidate.chunks))
+    assert [item.covering_chunks for item in baseline.articles] == [(0,), (0,), (1,)]
+    assert [item.covering_chunks for item in candidate.articles] == [(0,), (1,), (1,)]
+    vote = "?start=vote_g_" + baseline.articles[1].full_hash
+    assert vote in baseline.chunks[0].text and vote in candidate.chunks[1].text
     assert not _same_synthesis_layout(baseline, candidate)
 
 
@@ -1688,7 +1710,9 @@ async def test_synthesis_real_chunk_overflow_uses_exact_baseline_payloads(
     from digest.presentation.telegram import render_compact_publication
 
     config, accepted = _synthesis_accepted(monkeypatch)
-    cards = [replace(accepted.snapshot.top_articles[0], summary="x" * 3300), accepted.snapshot.top_articles[1]]
+    # Whole cards fill their messages, so the comparison after the last card needs a message of its own.
+    first, second = accepted.snapshot.top_articles
+    cards = [replace(first, summary="x" * 3300), replace(second, summary="y" * 3300)]
     accepted = persist_accepted_preparation(replace(accepted.snapshot, top_articles=cards), cache_dir=".cache")
     baseline = render_compact_publication(cards, config, accepted.snapshot.combined)
     complete = AsyncMock(side_effect=_synthesis_completion)

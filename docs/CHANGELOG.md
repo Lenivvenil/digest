@@ -3,6 +3,17 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Render compact cards as MarkdownV2 blocks with their votes inside the text: a bold
+  title linking to the article, an italic "category · source" line, the plain body, and
+  a last line with "👍 Полезно" and "👎 Мимо" links (English "👍 Useful", "👎 Not useful")
+  that carry the same full vote token as the former buttons. Card numbers and the
+  compact `reply_markup` keyboard are removed; without a bot username the `/vote`
+  fallback stays. Messages break only between cards, and only a card longer than one
+  message is cut inside its body, title first and votes last, so a partial delivery
+  credits only cards that fully arrived. The compact footer instruction is one line
+  under its own label; `cards` mode is unchanged. Ready editions frozen before rollout
+  keep their bytes, and an unaccepted native edition prepared before it is rejected at
+  import. Refs #331.
 - Add `--edition-phase held-report` and `--edition-phase resolve` for a prepared edition
   held after its claim. The report prints one JSON object from the saved records, with
   no network and no writes, and exits 0. Resolve records the operator's count of chunks

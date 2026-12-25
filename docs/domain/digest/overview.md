@@ -171,7 +171,7 @@ The candidate enters a bounded packet. A provider timeout leaves it unfinished.
 A valid selection instead contributes a canonical card and an accepted preparation.
 If presentation fails, recovery uses that preparation rather than asking the model
 to choose again. Once presentation succeeds, the exact card text, source link,
-buttons and chunk coverage are frozen in a ready edition.
+vote links and chunk coverage are frozen in a ready edition.
 
 The runtime persists readiness, then a claim, before allowing the sender to POST.
 If all chunks are confirmed and accounting is applied, the article becomes eligible
