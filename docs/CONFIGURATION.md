@@ -154,7 +154,9 @@ place, technical-retry reservations, closing and trial opportunities and the
 dispositions and checkpoint format.
 
 The request uses `review.primary` with a 25-second timeout, 2,048 output tokens for Gemini (thinking counts against the cap) or 512 elsewhere, and no
-retry, then at most one attempt on `review.secondary`. It shares pacing, cooldowns
+retry, then at most one attempt on `review.secondary`. When the newest archived
+review before today shows that primary model unavailable, the single attempt goes
+straight to `review.secondary`. It shares pacing, cooldowns
 and the request budget with the review. It is skipped when no more than
 `max_evidence_articles` items are unseen, when fewer than 230 seconds plus the
 translation timeout remain before `PREPARATION_DEADLINE`, or when the request limit

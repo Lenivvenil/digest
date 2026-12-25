@@ -15,6 +15,7 @@ import logging
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from digest._serialization import extract_json
@@ -142,20 +143,28 @@ def _response_format() -> dict[str, Any]:
     }
 
 
-def shortlist_gate(config: Config, execution: ModelExecution, now: float | None = None) -> tuple[int, str]:
+def shortlist_gate(
+    config: Config, execution: ModelExecution, now: float | None = None, *, secondary_first: bool = False,
+) -> tuple[int, str]:
     """How many shortlist attempts (0, 1 or 2) the deadline and request budget allow.
 
     The secondary attempt also has to afford the spacing a later review fallback
     on the same route waits, so that wait never breaches the managed deadline.
+    With ``secondary_first`` the single attempt goes to the secondary route, so it
+    needs only that spacing on top of the base reserve, not the primary's timeout.
     """
     slack = review_execution.managed_deadline_slack(config, now)
-    attempts = 2
+    attempts = 1 if secondary_first else 2
     if slack is not None:
-        if slack < SHORTLIST_DEADLINE_RESERVE_SECONDS:
-            return 0, "deadline"
-        if slack < (SHORTLIST_DEADLINE_RESERVE_SECONDS + SHORTLIST_REQUEST_TIMEOUT_SECONDS
-                    + SECONDARY_ROUTE_SPACING_SECONDS):
-            attempts = 1
+        if secondary_first:
+            if slack < SHORTLIST_DEADLINE_RESERVE_SECONDS + SECONDARY_ROUTE_SPACING_SECONDS:
+                return 0, "deadline"
+        else:
+            if slack < SHORTLIST_DEADLINE_RESERVE_SECONDS:
+                return 0, "deadline"
+            if slack < (SHORTLIST_DEADLINE_RESERVE_SECONDS + SHORTLIST_REQUEST_TIMEOUT_SECONDS
+                        + SECONDARY_ROUTE_SPACING_SECONDS):
+                attempts = 1
     remaining = request_budget_remaining(config, execution)
     if remaining is not None:
         translation = config.translation.max_calls if config.translation.enabled else 0
@@ -163,6 +172,37 @@ def shortlist_gate(config: Config, execution: ModelExecution, now: float | None 
         if attempts <= 0:
             return 0, "request_budget"
     return attempts, "open"
+
+
+def primary_failed_last_edition(config: Config, today: str) -> bool:
+    """Whether the newest archived review before ``today`` had an unavailable primary slot.
+
+    Read from the edition archive (``<output_dir>/<date>.review.json``). Any missing,
+    unreadable or foreign file means no signal, and the usual primary-first order stays.
+    """
+    try:
+        directory = Path(config.obsidian.output_dir)
+        reports = sorted(
+            path for path in directory.glob("*.review.json")
+            if len(path.name) > 10 and path.name[:10] < today
+        )
+        if not reports:
+            return False
+        data = json.loads(reports[-1].read_text(encoding="utf-8"))
+        primary = next(
+            (
+                review for review in data.get("reviews", [])
+                if isinstance(review, dict) and review.get("slot") == "primary"
+            ),
+            None,
+        )
+        if primary is None:
+            return False
+        route = (primary.get("provider"), primary.get("model"))
+        expected = (config.review.primary.provider, config.review.primary.model)
+        return primary.get("status") == "unavailable" and route == expected
+    except Exception:  # A diagnostic hint must never fail preparation.
+        return False
 
 
 async def _attempt(
@@ -221,16 +261,20 @@ async def _run_shortlist(
     # Pacing, cooldowns and the request budget stay shared with the review and translation.
     call_config = replace(config, llm=replace(config.llm, max_retries=0))
     shared = execution.share_initialized(config.llm)
-    attempts, gate = shortlist_gate(call_config, shared)
+    secondary_first = primary_failed_last_edition(config, utc_instant(now).date().isoformat())
+    attempts, gate = shortlist_gate(call_config, shared, secondary_first=secondary_first)
     if attempts == 0:
         return ShortlistResult(f"gate_closed_{gate}")
+    if secondary_first:
+        logger.info("Title shortlist goes to the secondary route: the primary was unavailable last edition")
     messages, offered = build_shortlist_messages(candidates, config)
     size = _messages_size(messages)
     if not offered:
         return ShortlistResult("nothing_fits", payload_chars=size)
     state = shared.request_state(config.llm)
     secondary_route = (config.review.secondary.provider, config.review.secondary.model)
-    routes = [config.review.primary, config.review.secondary][:attempts]
+    ordered = [config.review.secondary] if secondary_first else [config.review.primary, config.review.secondary]
+    routes = ordered[:attempts]
     for model in routes:
         before = state.requests_attempted
         try:
