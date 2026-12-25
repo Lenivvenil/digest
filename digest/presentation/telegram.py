@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from digest.domain.catalog.articles import article_hash
@@ -353,7 +354,10 @@ def synthesis_text(result: SynthesisResult, bindings: Sequence[EvidenceBinding])
     from digest.domain.editorial.synthesis import validate_result
     from digest.translation import protected_content_equal
 
-    validate_result(result, result.publication_language, tuple(bindings), protected_content_equal)
+    validate_result(
+        result, result.publication_language, tuple(bindings),
+        partial(protected_content_equal, target_language=result.publication_language),
+    )
     comparison = result.comparison
     if comparison is None:
         raise ValueError("Synthesis presentation requires a comparison.")

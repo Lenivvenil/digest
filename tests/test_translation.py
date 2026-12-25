@@ -2259,3 +2259,40 @@ def test_changed_protected_content_still_rejected(original: str, translated: str
     from digest.translation import protected_content_equal
 
     assert not protected_content_equal(original, translated)
+
+
+@pytest.mark.parametrize(("original", "translated", "accepted"), [
+    ("Latency was 0.125 ms.", "Задержка составила 0,125 мс.", True),
+    ("Latency was 1234 ms.", "Задержка составила 1,234 мс.", False),
+    ("Latency was 1234 ms.", "Задержка составила 1234 мс.", True),
+    ("Latency was 1234 ms.", "Задержка составила 1 234 мс.", True),
+    ("Reached 1,234 users.", "Охват 1 234 пользователя.", True),
+    ("Reached 1,234 users.", "Охват 1,234 пользователя.", False),
+    ("Reached 1,234,567 users.", "Охват 1\u00a0234\u00a0567 пользователей.", True),
+    ("Moved 99.99999% of repositories.", "Перенесено 99,99999 % репозиториев.", True),
+    ("Fell 1.5ms.", "Снизилась на 1,5 мс.", True),
+])
+def test_decimal_comma_is_read_by_target_language(original: str, translated: str, accepted: bool) -> None:
+    from digest.translation import protected_content_equal
+
+    assert protected_content_equal(original, translated, target_language="ru") is accepted
+
+
+def test_unknown_target_language_keeps_english_number_reading() -> None:
+    from digest.translation import protected_content_equal
+
+    # Without a target language "1,234" stays ambiguous, so the earlier reading holds.
+    assert protected_content_equal("Latency was 1234 ms.", "Задержка 1,234 мс.")
+    assert not protected_content_equal("Latency was 0.125 ms.", "Задержка 0,125 мс.")
+    assert protected_content_equal("Latency was 1234 ms.", "Latency 1,234 ms.", target_language="ja")
+
+
+def test_translation_parse_reads_numbers_in_the_target_language() -> None:
+    from digest.translation import _parse, _TranslationValidationError
+
+    accepted = json.dumps({"translations": [{"id": "title", "text": "Задержка 0,125 мс"}]}, ensure_ascii=False)
+    assert _parse(accepted, {"title": "Latency 0.125 ms"}, "ru") == {"title": "Задержка 0,125 мс"}
+    rejected = json.dumps({"translations": [{"id": "title", "text": "Задержка 1,234 мс"}]}, ensure_ascii=False)
+    with pytest.raises(_TranslationValidationError) as error:
+        _parse(rejected, {"title": "Latency 1234 ms"}, "ru")
+    assert error.value.reason == "protected_content"
