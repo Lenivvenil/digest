@@ -18,11 +18,12 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from digest.adapters.storage import edition as storage
-from digest.adapters.storage.edition import CLAIM_FILE, READY_FILE, RECEIPTS_FILE
+from digest.adapters.storage.edition import CLAIM_FILE, READY_FILE, RECEIPTS_FILE, RESOLUTION_FILE
 from digest.adapters.storage.issue_paths import safe_issue_path
 from digest.adapters.telegram.prepared import send_prepared_chunk
 from digest.domain.delivery.edition import (
     READY_SCHEMA_VERSION,
+    RESOLUTION_KIND,
     SCHEMA_VERSION,
     ChunkReceipt,
     Claim,
@@ -31,11 +32,15 @@ from digest.domain.delivery.edition import (
     NativeSupplementEdition,
     PreparedArticle,
     Receipts,
+    Resolution,
     SupplementEdition,
     parse_instant,
+    project_resolution,
     project_result,
+    resolution_prefix,
     validate_dispatch_identity,
     validate_owner,
+    validate_resolution_note,
 )
 from digest.domain.delivery.outcomes import IssueDeliveryResult
 from digest.domain.delivery.supplement import PendingSupplement, PreparedSupplement
@@ -46,7 +51,17 @@ if TYPE_CHECKING:
     from digest.config import Config
 
 _DISPATCH_SECONDS = 30.0
+# A live sender finishes within the dispatch timeout plus the runtime's persist steps; resolve
+# waits far beyond that so an operator can never race a send still in progress.
+RESOLVE_MIN_CLAIM_AGE = timedelta(hours=1)
 logger = logging.getLogger(__name__)
+
+
+def _finished(receipts: Receipts | None, resolution: Resolution | None) -> bool:
+    """Confirmed+applied receipts or a finalized operator resolution end a claim's hold."""
+    return (receipts is not None and receipts.applied and receipts.state == "confirmed") or (
+        resolution is not None and resolution.applied
+    )
 
 
 def _instant(now: datetime | None) -> datetime:
@@ -105,20 +120,20 @@ def prepare_edition(
         if storage.exists(claim_path):
             claim, claim_sha = storage.load_claim(claim_path, previous_sha, owner_sha)
             receipt = storage.load_receipts(cache, claim.ready_sha256, claim_sha, len(previous.payloads), owner_sha)
-            if (
-                receipt is None
-                or receipt.state != "confirmed"
-                or not receipt.applied
-                or start <= parse_instant(previous.window_start)
-            ):
+            resolution = storage.load_resolution(cache, previous_sha, claim_sha, len(previous.payloads), owner_sha)
+            if not _finished(receipt, resolution) or start <= parse_instant(previous.window_start):
                 raise ValueError("Existing claimed edition is held or confirmed today; publishing blocked.")
-        elif storage.exists(cache / RECEIPTS_FILE) or instant < parse_instant(previous.expires_at):
+        elif (
+            storage.exists(cache / RECEIPTS_FILE)
+            or storage.exists(cache / RESOLUTION_FILE)
+            or instant < parse_instant(previous.expires_at)
+        ):
             raise ValueError("An eligible ready edition already exists; publishing blocked.")
         elif isinstance(previous, (SupplementEdition, NativeSupplementEdition)):
             from digest.application.supplement import release_replaced_fragment
 
             release_replaced_fragment(previous, previous_sha, instant, cache)
-    elif storage.exists(cache / CLAIM_FILE) or storage.exists(cache / RECEIPTS_FILE):
+    elif any(storage.exists(cache / name) for name in (CLAIM_FILE, RECEIPTS_FILE, RESOLUTION_FILE)):
         raise ValueError("Orphaned edition claim or receipts; publishing blocked.")
     placement = (
         SupplementPlacement(
@@ -229,6 +244,8 @@ def claim_edition(
         verify_fragment_reservation(data, digest)
     if storage.exists(cache / RECEIPTS_FILE):
         raise ValueError("Edition receipts already exist; automatic replay is blocked.")
+    if storage.exists(cache / RESOLUTION_FILE):
+        raise ValueError("Edition resolution already exists; automatic replay is blocked.")
     validate_dispatch_identity(data)
     path = cache / CLAIM_FILE
     claim = Claim(SCHEMA_VERSION, digest, owner_sha, uuid.uuid4().hex, instant.isoformat())
@@ -253,6 +270,8 @@ async def send_prepared_edition(
     if config.telegram.bot_username != data.bot_username:
         raise ValueError("Prepared edition bot identity changed; publishing blocked.")
     claim, claim_sha = storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    if storage.exists(cache / RESOLUTION_FILE):
+        raise ValueError("Edition was resolved by operator attestation; automatic replay is blocked.")
     existing = storage.load_receipts(cache, claim.ready_sha256, claim_sha, len(data.payloads), owner_sha)
     if existing is not None:
         if existing.state == "confirmed" and existing.applied:
@@ -273,6 +292,7 @@ async def send_prepared_edition(
     receipts = Receipts(SCHEMA_VERSION, ready_sha, claim_sha, "sending", 0, [], False)
     path = cache / RECEIPTS_FILE
     storage.write_record(path, asdict(receipts), exclusive=True)
+    _refuse_resolved(cache)
     async with httpx.AsyncClient(follow_redirects=False) as client:
         try:
             async with asyncio.timeout(_DISPATCH_SECONDS):
@@ -306,6 +326,7 @@ async def send_prepared_edition(
         raise ValueError("Terminal receipt is missing; application blocked.")
     data, _ = storage.load_edition(cache / READY_FILE, owner, instant, expected_ready_sha256)
     storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    _refuse_resolved(cache)
     _apply_receipt(data, restored, config, cache)
 
     # Accounting is not replayable. Recheck original bindings before finalization.
@@ -318,6 +339,7 @@ async def send_prepared_edition(
         from digest.application.supplement import consume_fragment
 
         consume_fragment(data, ready_sha, restored)
+    _refuse_resolved(cache)
     restored.applied = True
     applied_sha = storage.content_sha256(storage.canonical_bytes(asdict(restored)))
     if storage.write_record(path, asdict(restored)) != applied_sha:
@@ -325,7 +347,17 @@ async def send_prepared_edition(
     return project_result(data, restored)
 
 
+def _refuse_resolved(cache: Path) -> None:
+    if storage.exists(cache / RESOLUTION_FILE):
+        raise ValueError("Edition was resolved by operator attestation; automatic replay is blocked.")
+
+
 def _apply_receipt(data: Edition, receipts: Receipts, config: Config, cache: Path) -> None:
+    _apply_outcome(data, project_result(data, receipts), config, cache)
+
+
+def _apply_outcome(data: Edition, outcome: IssueDeliveryResult, config: Config, cache: Path) -> None:
+    """Apply one projected delivery result; callers own replay protection and final markers."""
     from digest.adapters.storage import delivery_state
     from digest.adapters.storage.feedback import load_feedback, save_feedback
     from digest.adapters.storage.sources import load_source_state, load_stats
@@ -333,7 +365,6 @@ def _apply_receipt(data: Edition, receipts: Receipts, config: Config, cache: Pat
     from digest.domain.catalog.source_rules import apply_trial_decisions_to_cache, record_delivered_articles
     from digest.domain.feedback.rules import apply_delivery_attribution
 
-    outcome = project_result(data, receipts)
     cache_dir = str(cache)
     if not outcome.delivered_hashes:
         return
@@ -368,8 +399,16 @@ def _apply_receipt(data: Edition, receipts: Receipts, config: Config, cache: Pat
     delivery_state.save_delivery_cache(delivered, cache_dir)
 
 
-def _warn_dispatch_hold(data: Edition, receipts: Receipts | None) -> None:
+def _warn_dispatch_hold(data: Edition, receipts: Receipts | None, resolution: Resolution | None = None) -> None:
     """Explain existing evidence; never infer an unsaved effect or recovery right."""
+    if resolution is not None:
+        logger.warning(
+            "Prepared edition held (operator resolution incomplete): outcome=%s, delivered_chunks=%s/%s. "
+            "Accounting/supplement/final-marker write prefix is unknown; inspect retained operational "
+            "records. Evidence: %s. No automatic resend, reapplication or second resolution.",
+            resolution.outcome, resolution.delivered_chunks, resolution.total_chunks, RESOLUTION_FILE,
+        )
+        return
     if receipts is None or receipts.state == "sending":
         group = "dispatch unresolved"
         guidance = "Unsaved transport effects are unknown; inspect workflow, remote persistence and transport evidence."
@@ -404,7 +443,8 @@ def inspect_edition(
     """Inspect persisted selection without rendering, fetching or generation.
 
     Status is ready, pending_window, confirmed, held, expired or missing. A claim is held until
-    its sender proves completion; callers never regenerate or reclaim it.
+    its sender proves completion or a finalized operator resolution records the chat outcome;
+    callers never regenerate or reclaim it.
     The send phase defers warnings to the sender's actual refusal boundary.
     """
     instant = _instant(now)
@@ -420,7 +460,7 @@ def inspect_edition(
             legacy_status = "confirmed"
     path = cache / READY_FILE
     if not storage.exists(path):
-        if storage.exists(cache / CLAIM_FILE) or storage.exists(cache / RECEIPTS_FILE):
+        if any(storage.exists(cache / name) for name in (CLAIM_FILE, RECEIPTS_FILE, RESOLUTION_FILE)):
             raise ValueError("Orphaned edition claim or receipts; publishing blocked.")
         return None, "", legacy_status or "missing"
     owner, owner_sha = _owner()
@@ -433,15 +473,197 @@ def inspect_edition(
     if storage.exists(claim_path):
         claim, claim_sha = storage.load_claim(claim_path, ready_sha, owner_sha)
         receipts = storage.load_receipts(cache, claim.ready_sha256, claim_sha, len(data.payloads), owner_sha)
-        if receipts is not None and receipts.applied and receipts.state == "confirmed":
+        resolution = storage.load_resolution(cache, ready_sha, claim_sha, len(data.payloads), owner_sha)
+        if _finished(receipts, resolution):
             return asdict(data), ready_sha, "confirmed" if instant < parse_instant(data.window_end) else "expired"
         if warn_held:
-            _warn_dispatch_hold(data, receipts)
+            _warn_dispatch_hold(data, receipts, resolution)
         return asdict(data), ready_sha, "held"
-    if storage.exists(cache / RECEIPTS_FILE):
-        raise ValueError("Orphaned edition receipts; publishing blocked.")
+    if storage.exists(cache / RECEIPTS_FILE) or storage.exists(cache / RESOLUTION_FILE):
+        raise ValueError("Orphaned edition receipts or resolution; publishing blocked.")
     if instant < parse_instant(data.created_at):
         raise ValueError("Prepared edition is from the future; publishing blocked.")
     if instant < parse_instant(data.window_start):
         return asdict(data), ready_sha, "pending_window"
     return asdict(data), ready_sha, "ready" if instant < parse_instant(data.expires_at) else "expired"
+
+
+_LEGACY_HELD = {"reserved", "sending", "partial", "unknown"}
+
+
+def _attestable_prefix(receipts: Receipts | None, total: int) -> int:
+    """Largest delivered prefix the persisted transport evidence still allows.
+
+    Absent receipts may mean the runner died before persisting them, so any prefix is possible.
+    Persisted receipts record one sender: a definite rejection (`failed`) stopped it with nothing
+    delivered, and `sending`/`unknown` cannot have gone past the attempted chunk.
+    """
+    if receipts is None:
+        return total
+    if receipts.state == "failed":
+        return 0
+    return min(receipts.attempted, total)
+
+
+def _preload_accounting_state(config: Config, cache: Path) -> None:
+    """Strictly read every accounting input before the resolution's first write."""
+    from digest.adapters.storage.sources import load_source_state, load_stats
+
+    load_stats(str(cache), strict=True)
+    if config.adaptive.enabled:
+        load_source_state(str(cache), strict=True)
+
+
+def _resolution_refusal(
+    data: Edition, ready_sha: str, receipts: Receipts | None, resolution: Resolution | None,
+) -> str:
+    """Return why resolve cannot handle this prepared hold, or an empty string."""
+    if resolution is not None:
+        return "an operator resolution already exists"
+    if receipts is not None and receipts.confirmed:
+        return "receipts hold confirmed chunks; inspect accounting manually"
+    # A definite rejection of the first chunk (`failed`, nothing confirmed) is applied with empty
+    # coverage: the sender's accounting returns before any read or write, so nothing was counted.
+    if receipts is not None and receipts.applied and receipts.state != "failed":
+        return "receipts are already applied"
+    if isinstance(data, (SupplementEdition, NativeSupplementEdition)):
+        from digest.application.supplement import verify_fragment_reservation
+
+        try:
+            verify_fragment_reservation(data, ready_sha)
+        except (OSError, KeyError, TypeError, ValueError):
+            return "the supplement reservation does not match this edition"
+    return ""
+
+
+def _held_records(
+    cache: Path, now: datetime,
+) -> tuple[Edition, str, Claim, str, Receipts | None, Resolution | None]:
+    owner, owner_sha = _owner()
+    data, ready_sha = storage.load_edition(cache / READY_FILE, owner, now)
+    claim, claim_sha = storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha)
+    total = len(data.payloads)
+    receipts = storage.load_receipts(cache, ready_sha, claim_sha, total, owner_sha)
+    resolution = storage.load_resolution(cache, ready_sha, claim_sha, total, owner_sha)
+    return data, ready_sha, claim, claim_sha, receipts, resolution
+
+
+def held_report(*, cache_dir: str | Path = ".cache", now: datetime | None = None) -> dict[str, Any]:
+    """Describe a held edition from persisted records only; no network and no writes."""
+    instant = _instant(now)
+    cache = safe_issue_path(Path(cache_dir))
+    _, _, status = inspect_edition(cache_dir=cache, now=instant, warn_held=False)
+    if status != "held":
+        return {"status": status}
+    legacy = storage.load_legacy(cache)
+    if legacy is not None and legacy.state in _LEGACY_HELD:
+        return {
+            "status": "held", "hold": "legacy_compact_issue", "resolvable": False,
+            "reason": "legacy compact issue holds are inspected separately",
+        }
+    data, ready_sha, claim, claim_sha, receipts, resolution = _held_records(cache, instant)
+    refusal = _resolution_refusal(data, ready_sha, receipts, resolution)
+    return {
+        "status": "held",
+        "hold": "prepared_claim",
+        "publication_date": parse_instant(data.window_start).date().isoformat(),
+        "ready_sha256": ready_sha,
+        "claim_sha256": claim_sha,
+        "claim_created_at": claim.claimed_at,
+        "hours_since_claim": round((instant - parse_instant(claim.claimed_at)).total_seconds() / 3600, 2),
+        "receipt_state": receipts.state if receipts is not None else "absent",
+        "attempted": receipts.attempted if receipts is not None else None,
+        "confirmed_chunks": len(receipts.confirmed) if receipts is not None else None,
+        "total_payloads": len(data.payloads),
+        "applied": receipts.applied if receipts is not None else None,
+        "resolution": "unfinalized" if resolution is not None else "absent",
+        "resolvable": not refusal,
+        "reason": refusal,
+        "max_delivered_chunks": _attestable_prefix(receipts, len(data.payloads)),
+        "resolve_not_before": (parse_instant(claim.claimed_at) + RESOLVE_MIN_CLAIM_AGE).isoformat(),
+    }
+
+
+def resolve_held_edition(
+    expected_ready_sha256: str,
+    expected_claim_sha256: str,
+    *,
+    outcome: str,
+    delivered_chunks: int | None,
+    note: str,
+    config: Config,
+    cache_dir: str | Path = ".cache",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Record an operator attestation for an unsent-or-unknown held claim and apply it once.
+
+    Write order: exclusive unapplied resolution, accounting for fully covered articles,
+    supplement disposition, then the intended-byte-verified applied marker. Any crash
+    leaves an unfinalized resolution that keeps the edition held and refuses a second
+    resolution, so accounting can never run twice. Transport is never contacted.
+    """
+    instant = _instant(now)
+    cache = safe_issue_path(Path(cache_dir))
+    owner, owner_sha = _owner()
+    validate_resolution_note(note)
+    legacy = storage.load_legacy(cache)
+    if legacy is not None and legacy.state in _LEGACY_HELD:
+        raise ValueError("Legacy compact issue hold cannot be resolved here; publishing blocked.")
+    _, _, status = inspect_edition(cache_dir=cache, now=instant, warn_held=False)
+    if status != "held":
+        raise ValueError(f"Only a held edition can be resolved (status {status}); publishing blocked.")
+    data, ready_sha = storage.load_edition(cache / READY_FILE, owner, instant, expected_ready_sha256)
+    claim, claim_sha = storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    if instant - parse_instant(claim.claimed_at) < RESOLVE_MIN_CLAIM_AGE:
+        raise ValueError(
+            "Claim is younger than the resolve floor; a sender may still be running; publishing blocked."
+        )
+    total = len(data.payloads)
+    receipts = storage.load_receipts(cache, ready_sha, claim_sha, total, owner_sha)
+    resolution = storage.load_resolution(cache, ready_sha, claim_sha, total, owner_sha)
+    refusal = _resolution_refusal(data, ready_sha, receipts, resolution)
+    if refusal:
+        raise ValueError(f"Held edition cannot be resolved: {refusal}; publishing blocked.")
+    prefix = resolution_prefix(outcome, delivered_chunks, total)
+    bound = _attestable_prefix(receipts, total)
+    if prefix > bound:
+        raise ValueError(
+            f"Attested {prefix} chunks exceed what the persisted receipts allow ({bound}); publishing blocked."
+        )
+    _preload_accounting_state(config, cache)
+    record = Resolution(
+        SCHEMA_VERSION, RESOLUTION_KIND, False, ready_sha, claim_sha,
+        storage.file_sha256(cache / RECEIPTS_FILE), owner_sha, outcome, prefix, total, note,
+        instant.isoformat(), False,
+    )
+    path = cache / RESOLUTION_FILE
+    intended = storage.content_sha256(storage.canonical_bytes(asdict(record)))
+    if storage.write_record(path, asdict(record), exclusive=True) != intended:
+        raise ValueError("Resolution readback differs from intended bytes; application blocked.")
+
+    # Recheck every binding from disk before the first non-replayable accounting write.
+    data, _ = storage.load_edition(cache / READY_FILE, owner, instant, expected_ready_sha256)
+    storage.load_claim(cache / CLAIM_FILE, ready_sha, owner_sha, expected_claim_sha256)
+    storage.load_resolution(cache, ready_sha, claim_sha, total, owner_sha, expected=intended)
+    result = project_resolution(data, prefix)
+    _apply_outcome(data, result, config, cache)
+    if isinstance(data, (SupplementEdition, NativeSupplementEdition)):
+        from digest.application.supplement import resolve_fragment
+
+        binding = {"ready_sha256": ready_sha, "claim_sha256": claim_sha, "resolution_sha256": intended,
+                   "outcome": outcome, "delivered_chunks": prefix}
+        resolve_fragment(data, ready_sha, binding)
+    storage.load_resolution(cache, ready_sha, claim_sha, total, owner_sha, expected=intended)
+    finished = asdict(record) | {"applied": True}
+    applied_sha = storage.content_sha256(storage.canonical_bytes(finished))
+    if storage.write_record(path, finished) != applied_sha:
+        raise ValueError("Applied resolution readback differs from intended bytes; inspect retained state.")
+    _, _, status = inspect_edition(cache_dir=cache, now=instant, warn_held=False)
+    return {
+        "status": status,
+        "outcome": outcome,
+        "delivered_chunks": prefix,
+        "total_payloads": total,
+        "applied_articles": len(result.delivered_hashes),
+        "resolution_sha256": applied_sha,
+    }

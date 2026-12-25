@@ -306,3 +306,22 @@ def consume_fragment(data: SupplementDestination, ready_sha256: str, receipts: R
     saved.update(consumed_chunks=proof, consumed_at=datetime.now(UTC).isoformat())
     record["supplement_status"] = "consumed"
     storage.save_attempt(Path(data.supplement.attempt), record)
+
+
+def resolve_fragment(data: SupplementDestination, ready_sha256: str, binding: dict[str, Any]) -> None:
+    """Close the reserved slot of an attested held edition without inventing transport proof.
+
+    A fragment whose every covering chunk lies inside the attested prefix is consumed
+    under the resolution binding. Otherwise it becomes archive-only, so no later edition
+    repeats any of its possibly visible chunks.
+    """
+    record = verify_fragment_reservation(data, ready_sha256)
+    delivered = binding["delivered_chunks"]
+    saved = record["fragment"]
+    if all(index < delivered for index in data.supplement.coverage.covering_chunks):
+        saved.update(consumed_resolution=binding, consumed_at=datetime.now(UTC).isoformat())
+        record["supplement_status"] = "consumed"
+    else:
+        saved["resolved_binding"] = binding
+        record.update(supplement_status="archive_only", supplement_reason="held_edition_resolved_undelivered")
+    storage.save_attempt(Path(data.supplement.attempt), record)

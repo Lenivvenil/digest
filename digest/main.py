@@ -102,7 +102,10 @@ async def main(argv: list[str] | None = None) -> int:
             return await native_phase(args)
         if args.edition_phase:
             from digest.edition_runtime import delivery_phase
-            return await delivery_phase(args.edition_phase, args.config, args.ready_sha, args.claim_sha)
+            return await delivery_phase(
+                args.edition_phase, args.config, args.ready_sha, args.claim_sha,
+                outcome=args.outcome, delivered_chunks=args.delivered_chunks, note=args.note,
+            )
         if ((args.discovery_phase != "all" or args.discovery_pending_sha or args.discovery_delivery_sha)
                 and not args.discover):
             raise ValueError("Discovery phases require --discover.")

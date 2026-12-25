@@ -300,12 +300,42 @@ def _strict_cache(path: Path) -> dict[str, str]:
     return load_delivery_cache(path)
 
 
-async def delivery_phase(phase: str, config_path: str, ready_sha: str | None, claim_sha: str | None) -> int:
+async def delivery_phase(
+    phase: str,
+    config_path: str,
+    ready_sha: str | None,
+    claim_sha: str | None,
+    *,
+    outcome: str | None = None,
+    delivered_chunks: int | None = None,
+    note: str | None = None,
+) -> int:
     from digest.adapters.storage.feedback import load_feedback
-    from digest.application.prepared_delivery import claim_edition, inspect_edition, send_prepared_edition
+    from digest.application.prepared_delivery import (
+        claim_edition,
+        held_report,
+        inspect_edition,
+        resolve_held_edition,
+        send_prepared_edition,
+    )
     from digest.config import load_config
 
     config = load_config(config_path)
+    if phase == "held-report":
+        # Read-only diagnostic for the runtime; it decides what a hold means for its schedule.
+        print(json.dumps(held_report(), sort_keys=True))
+        return 0
+    if phase == "resolve":
+        if not ready_sha or not claim_sha or outcome is None or note is None:
+            raise ValueError("Resolve requires --ready-sha, --claim-sha, --outcome and --note.")
+        # Validate writable attribution state before recording the resolution.
+        load_feedback(".cache", strict=True)
+        _strict_cache(Path(".cache/seen_articles.json"))
+        summary = resolve_held_edition(
+            ready_sha, claim_sha, outcome=outcome, delivered_chunks=delivered_chunks, note=note, config=config,
+        )
+        print(json.dumps(summary, sort_keys=True))
+        return 0
     manifest, actual_sha, status = inspect_edition(warn_held=phase != "send")
     publish_outputs(edition_status=status, ready_sha256=actual_sha)
     if status == "confirmed":
@@ -380,6 +410,10 @@ def validate_cli(args: Any) -> None:
             raise ValueError("Prepared editions require compact delivery mode.")
     if (args.ready_sha or args.claim_sha) and not args.edition_phase:
         raise ValueError("Edition hashes require an explicit sender phase.")
+    resolve_inputs = (getattr(args, "outcome", None), getattr(args, "delivered_chunks", None),
+                      getattr(args, "note", None))
+    if any(value is not None for value in resolve_inputs) and args.edition_phase != "resolve":
+        raise ValueError("Resolution inputs require --edition-phase resolve.")
 
 
 def _engine_provenance() -> dict[str, Any]:

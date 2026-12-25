@@ -298,6 +298,7 @@ different jobs; a filename's presence alone never proves the later stages happen
 | `.cache/prepared_edition.json` | Frozen `Edition`: exact payloads, article chunk ranges, owner/bot binding, UTC window, canonical/presentation hashes and referenced archive/evidence hashes. | The runtime must persist and verify these exact file bytes before claiming. |
 | `.cache/prepared_edition_claim.json` | One immutable claim bound to the ready-file SHA-256 and owner. | The runtime must persist and verify the claim and ready file from the same remote revision before first dispatch. |
 | `.cache/prepared_edition_receipts.json` | Ready/claim binding, attempted chunk count, known chunk confirmations, terminal transport state and `applied`. | Persist the known send outcome and apply its complete article coverage. Existing uncertain or unapplied state holds later automatic publication. |
+| `.cache/edition_resolution.json` | Exclusive operator attestation for a held claim without confirmed or applied receipts: ready, claim, receipts and owner bindings, outcome, attested delivered chunk prefix, total, note, time, `kind: operator_attestation`, `transport_evidence: false` and `applied`. | Accounting for fully covered articles, then supplement disposition, then `applied: true`. Finalized, it ends the hold like confirmed applied receipts but never permits claim or send; unfinalized, it holds. See [resolve a held claim](OPERATIONS.md#resolve-a-held-claim). |
 
 Main-only editions retain ready schema 2. A `SupplementEdition` uses schema 3 with
 an immutable fragment, separate `SupplementCoverage`,
@@ -506,8 +507,9 @@ dispatch action; terminal-unapplied work directs inspection to operational write
 prefixes; applied-incomplete work identifies marker presence without claiming
 accounting proof or replay safety. Missing receipt counts remain unknown. Persisted
 coverage does not describe unsaved effects. The status tuple, workflow output keys,
-exit codes and legacy compact policy stay unchanged; no new reads or recovery API
-are added. See the [recovery guide](OPERATIONS.md#delivery-states-and-recovery).
+exit codes and legacy compact policy stay unchanged. The separate `held-report` and
+`resolve` phases (#337) report such holds and record an operator attestation for those
+without confirmed or applied receipts. See the [recovery guide](OPERATIONS.md#delivery-states-and-recovery).
 
 An uninterrupted managed workflow may send its newly persisted claim when no receipt
 exists yet. Rediscovering a claim in a later run is different: missing remote receipts

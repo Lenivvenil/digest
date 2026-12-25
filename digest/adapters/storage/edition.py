@@ -22,11 +22,13 @@ from digest.domain.delivery.edition import (
     NativeSupplementEdition,
     PreparedArticle,
     Receipts,
+    Resolution,
     SupplementEdition,
     validate_checkpoint_reference,
     validate_claim,
     validate_manifest,
     validate_receipts,
+    validate_resolution,
 )
 from digest.domain.delivery.supplement import PreparedSupplement
 from digest.domain.editorial.summaries import ArticleSummary
@@ -34,6 +36,7 @@ from digest.domain.editorial.summaries import ArticleSummary
 READY_FILE = "prepared_edition.json"
 CLAIM_FILE = "prepared_edition_claim.json"
 RECEIPTS_FILE = "prepared_edition_receipts.json"
+RESOLUTION_FILE = "edition_resolution.json"
 
 
 def content_sha256(raw: bytes) -> str:
@@ -176,6 +179,32 @@ def load_receipts(
     return record
 
 
+def file_sha256(path: Path) -> str | None:
+    """Whole-file hash of an existing record, or None when it is absent."""
+    return content_sha256(_safe(path).read_bytes()) if path.exists() else None
+
+
+def load_resolution(
+    cache: Path,
+    ready_sha: str,
+    claim_sha: str,
+    total: int,
+    owner_sha: str,
+    *,
+    expected: str | None = None,
+) -> Resolution | None:
+    """Validate the operator resolution against the current claim and receipts bytes."""
+    path = cache / RESOLUTION_FILE
+    if not path.exists():
+        return None
+    value, _ = read_record(path, expected)
+    validate_resolution(value, ready_sha, claim_sha, file_sha256(cache / RECEIPTS_FILE), total, owner_sha)
+    try:
+        return Resolution(**value)
+    except TypeError as exc:
+        raise ValueError("Invalid edition resolution; publishing blocked.") from exc
+
+
 def verify_checkpoints(references: dict[str, Any], *, verify_bytes: bool) -> None:
     for reference, digest in references.items():
         validate_checkpoint_reference(reference, digest)
@@ -195,7 +224,7 @@ def load_legacy(cache: Path) -> _Record | None:
 
 
 def remove_previous_dispatch(cache: Path) -> None:
-    for name in (CLAIM_FILE, RECEIPTS_FILE):
+    for name in (CLAIM_FILE, RECEIPTS_FILE, RESOLUTION_FILE):
         _safe(cache / name).unlink(missing_ok=True)
 
 
