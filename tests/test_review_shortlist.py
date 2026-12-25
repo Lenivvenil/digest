@@ -540,3 +540,93 @@ def test_shortlist_config_defaults_off(tmp_path: Path) -> None:
 def test_shortlist_config_rejects_invalid_or_unknown_settings(tmp_path: Path, value: str) -> None:
     with pytest.raises(ValueError, match="review.shortlist"):
         _load(tmp_path, f"review:\n  shortlist: {value}\n")
+
+
+# Route after a primary outage (#334) -----------------------------------------------------------------------------
+
+
+def _archive_review(directory: Path, day: str, config: Config, primary_status: str) -> None:
+    review = {
+        "reviews": [
+            {"slot": "primary", "provider": config.review.primary.provider, "model": config.review.primary.model,
+             "status": primary_status},
+            {"slot": "secondary", "provider": config.review.secondary.provider,
+             "model": config.review.secondary.model, "status": "ok"},
+        ]
+    }
+    (directory / f"{day}.review.json").write_text(json.dumps(review), encoding="utf-8")
+
+
+def _with_archive(config: Config, directory: Path) -> Config:
+    config.obsidian = replace(config.obsidian, output_dir=str(directory))
+    return config
+
+
+def test_primary_outage_is_read_from_the_newest_earlier_archive(tmp_path: Path) -> None:
+    config = _with_archive(fixture_config(), tmp_path)
+    today = NOW.date().isoformat()
+    yesterday = (NOW - timedelta(days=1)).date().isoformat()
+    older = (NOW - timedelta(days=2)).date().isoformat()
+    assert not shortlist_module.primary_failed_last_edition(config, today)
+    _archive_review(tmp_path, older, config, "ok")
+    _archive_review(tmp_path, yesterday, config, "unavailable")
+    assert shortlist_module.primary_failed_last_edition(config, today)
+    # Today's own report and later ones are never the signal.
+    _archive_review(tmp_path, today, config, "ok")
+    assert shortlist_module.primary_failed_last_edition(config, today)
+    _archive_review(tmp_path, yesterday, config, "invalid")
+    assert not shortlist_module.primary_failed_last_edition(config, today)
+    (tmp_path / f"{yesterday}.review.json").write_text("{not json", encoding="utf-8")
+    assert not shortlist_module.primary_failed_last_edition(config, today)
+
+
+def test_outage_of_another_primary_model_is_no_signal(tmp_path: Path) -> None:
+    config = _with_archive(fixture_config(), tmp_path)
+    yesterday = (NOW - timedelta(days=1)).date().isoformat()
+    other = replace(config, review=replace(config.review, primary=replace(config.review.primary, model="older")))
+    _archive_review(tmp_path, yesterday, other, "unavailable")
+    assert not shortlist_module.primary_failed_last_edition(config, NOW.date().isoformat())
+
+
+@pytest.mark.asyncio
+async def test_secondary_first_gate_needs_spacing_but_not_the_primary_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = fixture_config()
+    execution = ModelExecution()
+    monkeypatch.setenv("PREPARATION_DEADLINE", "10000")
+    assert shortlist_gate(config, execution, now=10000 - 289, secondary_first=True) == (0, "deadline")
+    assert shortlist_gate(config, execution, now=10000 - 290, secondary_first=True) == (1, "open")
+    assert shortlist_gate(config, execution, now=10000 - 400, secondary_first=True) == (1, "open")
+
+
+@pytest.mark.asyncio
+async def test_after_a_primary_outage_the_shortlist_goes_straight_to_the_secondary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config, progress = _spread_progress()
+    _with_archive(config, tmp_path)
+    _archive_review(tmp_path, (NOW - timedelta(days=1)).date().isoformat(), config, "unavailable")
+    # The Dec 25 case: about 300 s of slack, too little for primary timeout plus a secondary attempt.
+    monkeypatch.setenv("PREPARATION_DEADLINE", str(int(time.time() + 300)))
+    offered = shortlist_order(progress, NOW)
+    provider = _Provider([json.dumps({"picks": [len(offered)]})])
+    execution = ModelExecution()
+    result = await _with_provider(provider, run_shortlist(progress, config, execution=execution, now=NOW))
+    assert result.outcome == "ok"
+    assert (result.provider, result.model) == (config.review.secondary.provider, config.review.secondary.model)
+    assert [model for model, _ in provider.calls] == [config.review.secondary.model]
+    route = (config.review.secondary.provider, config.review.secondary.model)
+    assert route in execution.request_state(config.llm).route_not_before
+
+
+@pytest.mark.asyncio
+async def test_without_an_outage_signal_the_dec_25_slack_still_tries_only_the_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config, progress = _spread_progress()
+    _with_archive(config, tmp_path)
+    _archive_review(tmp_path, (NOW - timedelta(days=1)).date().isoformat(), config, "ok")
+    monkeypatch.setenv("PREPARATION_DEADLINE", str(int(time.time() + 300)))
+    provider = _Provider([_status_error(503)])
+    result = await _with_provider(provider, run_shortlist(progress, config, execution=ModelExecution(), now=NOW))
+    assert result.outcome == "failed"
+    assert [model for model, _ in provider.calls] == [config.review.primary.model]

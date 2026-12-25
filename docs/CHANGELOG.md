@@ -3,6 +3,12 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Send the title shortlist straight to the review secondary, as its single attempt,
+  when the newest archived review before today shows the same primary model
+  `unavailable`. That attempt needs the base reserve plus the 60 s secondary spacing,
+  not the primary's 25 s timeout as well. On Dec 25 the primary timed out and about
+  300 s of slack left no room for a secondary attempt, so the shortlist did not run.
+  Refs #334.
 - Add an optional, default-off title shortlist (`review.shortlist`). Before a fresh
   packet is planned, one request offers up to 100 unseen eligible titles in the
   planner's category-turn order, trimmed to a 13,000-character weighted budget where
