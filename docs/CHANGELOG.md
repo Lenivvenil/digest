@@ -3,6 +3,11 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Read numbers in a translation by the target language. In Russian and other
+  decimal-comma languages every comma is a decimal point and spaces group thousands, so
+  `0.125 ms` → `0,125 мс` is accepted and `1234 ms` → `1,234 мс` is rejected as a changed
+  value. English and unknown target languages keep the earlier reading. Synthesis
+  presentations use the same check with their publication language. Refs #332.
 - Send the title shortlist straight to the review secondary, as its single attempt,
   when the newest archived review before today shows the same primary model
   `unavailable`. That attempt needs the base reserve plus the 60 s secondary spacing,

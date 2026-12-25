@@ -117,7 +117,23 @@ _PERCENT_SPACE = re.compile(r"(?<=\d)[ \u00a0\u202f\u2009]%")
 _THOUSANDS_COMMA = re.compile(r",(?=\d{3}(?!\d))")
 
 
-def _number_key(literal: str) -> str:
+# Languages whose prose always writes the decimal separator as a comma and groups
+# thousands with spaces. In them "1,234" means one and 234 thousandths, never 1234.
+_DECIMAL_COMMA_LANGUAGES = frozenset({
+    "be", "bg", "cs", "da", "de", "el", "es", "fi", "fr", "hr", "id", "it", "kk", "nl", "no", "pl", "pt",
+    "ro", "ru", "sk", "sl", "sr", "sv", "tr", "uk", "uz",
+})
+
+
+def _number_key(literal: str, language: str | None = None) -> str:
+    """Normalize one numeric literal to its value as written in ``language``.
+
+    English and unknown languages read a comma before exactly three digits as a thousands
+    separator and any other comma as a decimal point. Decimal-comma languages read every
+    comma as a decimal point; their thousands groups use spaces, removed before this step.
+    """
+    if language in _DECIMAL_COMMA_LANGUAGES:
+        return literal.replace(",", ".")
     return _THOUSANDS_COMMA.sub("", literal).replace(",", ".")
 
 
@@ -125,29 +141,37 @@ def _quote_body(literal: str) -> str:
     return literal[1:-1]
 
 
-def _protected_changes(original: str, translated: str) -> tuple[_ProtectedClass, ...]:
+def _protected_changes(
+    original: str, translated: str, *, source_language: str = "en", target_language: str | None = None,
+) -> tuple[_ProtectedClass, ...]:
     """Classes whose protected content differs beyond locale typography.
 
     Every URL, numeric value and quotation must survive unchanged. A quotation may
     change its delimiters but not its words, and no quotation may be added or removed.
+    Numbers are compared by value, each side read in its own language. Without a target
+    language both sides use the English reading, which cannot tell "1,234" apart.
     """
-    def numbers(text: str) -> Counter[str]:
+    def numbers(text: str, language: str | None) -> Counter[str]:
         text = _PERCENT_SPACE.sub("%", _GROUP_SPACE.sub("", text))
-        return Counter(_number_key(item) for item in _NUMBER.findall(text))
+        return Counter(_number_key(item, language) for item in _NUMBER.findall(text))
 
     old_quotes = Counter(_quote_body(item) for item in _QUOTE.findall(original))
     new_quotes = Counter(_quote_body(item) for item in _QUOTE.findall(translated))
     checks: dict[_ProtectedClass, bool] = {
         "url": Counter(_URL.findall(original)) == Counter(_URL.findall(translated)),
-        "numeric_literal": numbers(original) == numbers(translated),
+        "numeric_literal": numbers(original, source_language) == numbers(translated, target_language),
         "quotation": old_quotes == new_quotes,
     }
     return tuple(name for name in _PROTECTED_CLASSES if not checks[name])
 
 
-def protected_content_equal(original: str, translated: str) -> bool:
+def protected_content_equal(
+    original: str, translated: str, *, source_language: str = "en", target_language: str | None = None,
+) -> bool:
     """Protected URLs, numeric values and original quotations survive translation."""
-    return not _protected_changes(original, translated)
+    return not _protected_changes(
+        original, translated, source_language=source_language, target_language=target_language,
+    )
 
 
 _ValidationReason = Literal[
@@ -214,7 +238,7 @@ def _parse(text: str, originals: dict[str, str], target_language: str) -> dict[s
         if (not isinstance(identity, str) or identity not in originals or identity in result
                 or not isinstance(translated, str) or not translated.strip()):
             raise _TranslationValidationError("identity_or_text", "Invalid translation identity or text.")
-        changed = _protected_changes(originals[identity], translated)
+        changed = _protected_changes(originals[identity], translated, target_language=target_language)
         if changed:
             raise _TranslationValidationError(
                 "protected_content", "Translation changed a protected URL, numeric literal or quotation.",

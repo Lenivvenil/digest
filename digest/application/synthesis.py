@@ -11,6 +11,7 @@ import time
 from copy import copy
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -186,7 +187,7 @@ def _reuse(
         return SynthesisOutcome(saved["status"], saved["reason"] or "retained_attempt")
     result = validate_response(
         saved["response_text"], saved["finish_reason"], expected["publication_language"],
-        bindings, protected_content_equal,
+        bindings, partial(protected_content_equal, target_language=expected["publication_language"]),
     )
     if canonical_json_bytes(asdict(result)) != canonical_json_bytes(saved["result"]):
         raise ValueError("Synthesis result differs from its retained response.")
@@ -268,7 +269,8 @@ def _capture(
     reason = "response_invalid"
     try:
         result = validate_response(
-            text, usage.get("finish_reason"), record["publication_language"], bindings, protected_content_equal,
+            text, usage.get("finish_reason"), record["publication_language"], bindings,
+            partial(protected_content_equal, target_language=record["publication_language"]),
         )
     except (ValueError, TypeError, KeyError):
         pass
