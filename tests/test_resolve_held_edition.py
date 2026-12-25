@@ -412,7 +412,7 @@ def test_young_claim_is_refused_so_a_live_sender_cannot_be_raced(tmp_path: Path)
 def test_corrupt_stats_refuse_before_any_resolution_write(tmp_path: Path) -> None:
     _, ready, claim = prepare(tmp_path, long=True)
     (tmp_path / "source_stats.json").write_text("{not json")
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         resolve(tmp_path, ready, claim, "delivered")
     assert not (tmp_path / RESOLUTION).exists()
 
