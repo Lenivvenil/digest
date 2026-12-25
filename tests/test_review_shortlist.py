@@ -630,3 +630,62 @@ async def test_without_an_outage_signal_the_dec_25_slack_still_tries_only_the_pr
     result = await _with_provider(provider, run_shortlist(progress, config, execution=ModelExecution(), now=NOW))
     assert result.outcome == "failed"
     assert [model for model, _ in provider.calls] == [config.review.primary.model]
+
+
+def _groq_primary(config: Config) -> Config:
+    review = config.review
+    config.review = replace(review, primary=review.secondary, secondary=review.primary)
+    return config
+
+
+@pytest.mark.asyncio
+async def test_groq_primary_gate_reserves_spacing_for_the_single_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _groq_primary(fixture_config())
+    assert config.review.primary.provider == "groq"
+    execution = ModelExecution()
+    monkeypatch.setenv("PREPARATION_DEADLINE", "10000")
+    assert shortlist_gate(config, execution, now=10000 - 289) == (0, "deadline")
+    assert shortlist_gate(config, execution, now=10000 - 290) == (1, "open")
+    assert shortlist_gate(config, execution, now=10000 - 315) == (2, "open")
+
+
+@pytest.mark.asyncio
+async def test_groq_primary_review_waits_after_a_groq_shortlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock(100.0)
+    monkeypatch.setattr(shortlist_module, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(review_module, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(review_module, "_sleep", clock.sleep)
+    config, progress = _spread_progress()
+    _groq_primary(config)
+    execution = ModelExecution()
+    provider = _Provider(['{"picks": [1]}', "review"])
+
+    async def day() -> Any:
+        result = await run_shortlist(progress, config, execution=execution, now=NOW)
+        clock.now += 20.0  # Planning between the shortlist and the review.
+        return result, await run_primary_review(fixture_articles(), config, execution=execution)
+
+    result, review = await _with_provider(provider, day())
+    groq = config.review.primary.model
+    assert result.model == groq and [model for model, _ in provider.calls] == [groq, groq]
+    assert [item.status for item in review.report.reviews][0] == "ok"
+    assert clock.slept == [40.0]
+
+
+@pytest.mark.asyncio
+async def test_gemini_primary_review_still_starts_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock(100.0)
+    monkeypatch.setattr(shortlist_module, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(review_module, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(review_module, "_sleep", clock.sleep)
+    config, progress = _spread_progress()
+    assert config.review.primary.provider not in shortlist_module.SPACED_PROVIDERS
+    execution = ModelExecution()
+    provider = _Provider(['{"picks": [1]}', "review"])
+
+    async def day() -> Any:
+        await run_shortlist(progress, config, execution=execution, now=NOW)
+        return await run_primary_review(fixture_articles(), config, execution=execution)
+
+    await _with_provider(provider, day())
+    assert clock.slept == [] and execution.request_state(config.llm).route_not_before == {}

@@ -3,6 +3,12 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Space Groq routes around the title shortlist. When the review primary is on a
+  tight-TPM provider (Groq's free tier allows 8,000 tokens a minute), a shortlist
+  attempt on it leaves the 60 s not-before that the secondary already had, the review
+  primary waits for it, and the deadline gate reserves that wait even for a single
+  attempt. A Gemini primary behaves as before. This is the engine step before making
+  Groq the configured primary reviewer. Refs #338.
 - Add `--edition-phase held-report` and `--edition-phase resolve` for a prepared edition
   held after its claim. The report prints one JSON object from the saved records, with
   no network and no writes, and exits 0. Resolve records the operator's count of chunks
