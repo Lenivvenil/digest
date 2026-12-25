@@ -4,6 +4,7 @@ Prepare accepted work, publish its frozen bytes through the managed barriers, an
 
 - [Prepare and publish](#ordinary-preparation): acceptance → remote ready proof → claim → remote claim proof → send → persist outcome
 - [Inspect an interrupted edition](#inspect-an-interrupted-edition): read-only command, then the complete recovery matrix
+- [Resolve a held claim](#resolve-a-held-claim): report, decide from the chat, record the decision once
 - [Collect feedback and decide on sources](#feedback-and-source-decisions), or [discover new sources](#source-discovery)
 - [Upgrade without losing evidence](#upgrades-and-retained-state)
 
@@ -17,6 +18,7 @@ and the [safe quick start](../README.md#try-it-safely).
 | --- | --- | --- |
 | Prepare the ordinary review-led edition | `python -m digest --prepare-edition` with review enabled, review-led-only mode and compact delivery | Does collection/model/presentation work as needed, but does not send. |
 | Inspect, claim or send a frozen edition | `python -m digest --edition-phase inspect\|claim\|send` | Sending consumes exact persisted ready/claim hashes and makes no model call. |
+| Report or resolve a held claim | `python -m digest --edition-phase held-report\|resolve` | Never contacts Telegram. Resolve records an operator attestation once and never resends. |
 | Preview Radar output | `python -m digest --dry-run --radar-only` | Can fetch sources and call models. It is not a no-network check. |
 | Run an independent report-only comparison | `python -m digest.review_trial` | Uses independently pinned review slots; it does not publish a primary edition. |
 | Resume an admitted supplementary comparison | `python -m digest.review_resume` | Uses a saved checkpoint and a separately persisted attempt marker. |
@@ -253,6 +255,76 @@ full. Unknown message grammar is intentionally omitted instead of saving raw
 error text. Never clear a terminal cache or rerun a failure merely to collect
 diagnostics. Successful later translation does not explain an earlier rejection.
 
+## Resolve a held claim
+
+A claim has no expiry. After an interrupted send, inspection reports `held` every day
+and the managed workflow prepares and claims nothing until the claim is resolved.
+The engine cannot know what reached the chat, so the operator decides from evidence
+and records that decision once. Resolve never contacts Telegram, never resends and
+never changes the ready or claim records.
+
+### See the hold
+
+```sh
+python -m digest --config config.yaml --edition-phase held-report
+```
+
+It prints one JSON object and exits 0. When the edition is not held the object is
+`{"status": "<status>"}`. A held prepared claim adds `publication_date`,
+`ready_sha256`, `claim_sha256`, `claim_created_at`, `hours_since_claim`,
+`receipt_state` (`absent` without receipts), `attempted`, `confirmed_chunks`
+(both `null` without receipts), `total_payloads`, `applied`, `resolution`
+(`absent` or `unfinalized`), `resolvable` and `reason`. A legacy compact hold reports
+`"hold": "legacy_compact_issue"` and is never resolvable here.
+
+### Find the evidence
+
+- The workflow run log of the publication day: whether the send step started, which
+  chunk it reached and how it ended.
+- The Telegram chat: which messages of that day's edition are visible. Compare them
+  with `payloads` in `.cache/prepared_edition.json`, in order.
+- `.cache/prepared_edition.json`, `prepared_edition_claim.json` and, when present,
+  `prepared_edition_receipts.json` in the runtime revision. `total_payloads` is the
+  number of chunks.
+
+Chunks are sent strictly in order and sending stops at the first failure, so the
+visible messages are always the first N chunks.
+
+### Decide
+
+| What the chat shows | Command |
+| --- | --- |
+| No message of that edition | `--outcome not_delivered` |
+| Every chunk | `--outcome delivered` |
+| Only the first N chunks, 1 ≤ N < total | `--outcome partial --delivered-chunks N` |
+| `resolvable` is false: receipts with a confirmed chunk, already applied receipts, or an unfinalized resolution | Inspect by hand as before; see [why an unapplied receipt needs inspection](#why-an-unapplied-receipt-needs-inspection). |
+
+```sh
+python -m digest --config config.yaml --edition-phase resolve \
+  --ready-sha "$READY_SHA" --claim-sha "$CLAIM_SHA" \
+  --outcome partial --delivered-chunks 1 \
+  --note "Run log stops after chunk 1; the chat shows the first message only."
+```
+
+`READY_SHA` and `CLAIM_SHA` are the hashes from the held report. The note is
+required, up to 500 characters; write down what you saw. Then persist `.cache/`
+through the runtime as after a send.
+
+Resolve first writes `.cache/edition_resolution.json` exclusively with
+`applied: false`. The record binds the ready, claim and receipts bytes and the owner,
+and says it is an operator attestation, not transport evidence. Resolve then applies
+accounting through the same code as a real send, only for articles whose every chunk
+is inside the attested prefix (`not_delivered` applies nothing). A reserved supplement
+is consumed when its chunks are inside the prefix and archived otherwise, so it is
+never sent again. Finally the record is rewritten with `applied: true`. A crash before
+that last write leaves the edition held and refuses a second resolution, so
+accounting cannot run twice.
+
+A finalized resolution counts as a finished claim: inspection reports `confirmed`
+until the window ends and `expired` after, and the next day's preparation replaces it.
+Claim and send still refuse that edition, and it cannot be the origin of a later
+investigation because it has no transport receipts.
+
 ## Delivery states and recovery
 
 <a id="prepared-editions-and-delivery-recovery-120"></a>
@@ -276,8 +348,11 @@ holds and malformed-binding errors retain their separate existing behavior.
 | Unclaimed `pending_window` edition | Frozen content targets a future UTC day. | Preserve it and wait for the publication window. Do not claim or send early. |
 | Unclaimed eligible `ready` edition | Content is frozen but not yet reserved. | Verify the remote ready/evidence revision, then use the normal claim/persist/send sequence. Claim validation still checks referenced bytes. |
 | A new claim created and persisted by the current uninterrupted managed attempt; no receipts yet | The workflow is between its claim barrier and first send. | Continue that same attempt with the verified ready and claim hashes. This is not recovery of an old unknown attempt. |
-| A claim rediscovered after interruption; absent receipts | The earlier process may have sent before its local outcome was retained remotely. Inspection reports held. | Preserve the records and inspect workflow/Telegram evidence. Do not reclaim, regenerate or treat absent receipts as proof of no delivery. |
-| Receipts `sending`, `unknown`, `partial` or `failed` | Some or all transport is unfinished, failed or uncertain. Known confirmations remain evidence; later automatic publication is held. | Preserve attempted/confirmed prefixes and matching message IDs. Inspect before any targeted recovery; never rerun the sender blindly, including for a later day. |
+| A claim rediscovered after interruption; absent receipts | The earlier process may have sent before its local outcome was retained remotely. Inspection reports held. | Preserve the records, check the run log and the chat, then record the decision with [resolve](#resolve-a-held-claim). Do not reclaim, regenerate or treat absent receipts as proof of no delivery. |
+| Receipts `sending`, `unknown` or `failed` with no confirmed chunk and `applied: false` | Transport is unfinished or uncertain and nothing was applied. Later automatic publication is held. | Check the run log and the chat, then record the decision with [resolve](#resolve-a-held-claim). Never rerun the sender. |
+| Receipts with a confirmed chunk, or receipts already `applied: true` without `confirmed` | Some transport is known and accounting may have run. Later automatic publication is held. | Preserve attempted/confirmed prefixes and matching message IDs. Inspect by hand; resolve refuses these. Never rerun the sender blindly, including for a later day. |
+| Unfinalized `.cache/edition_resolution.json` (`applied: false`) | A resolution started but its accounting, supplement or final-marker write did not finish. | Inspect the write prefix as for an unapplied receipt. A second resolution is refused. |
+| Finalized resolution (`applied: true`) | The operator attested the chat outcome and its accounting completed. | Same as confirmed and applied receipts: a no-op today, a later day prepares normally. Claim and send still refuse it. |
 | Receipts `confirmed` with `applied: false` | Telegram transport completed, but operational-state writes or the final applied marker did not finish. | Preserve receipts and compare current feedback, statistics, lifecycle and delivered-cache records with the saved write order. There is no general automatic reconciliation command; blind reapplication can double-count a persisted prefix. |
 | Matching prepared receipts `confirmed` and `applied: true` within the publication window | The edition and its application completed. | Treat inspection as a no-op. Do not send again. Preparation for a later intended day can proceed through the normal guard. |
 | Expired unclaimed edition, or expired confirmed/applied edition | It is no longer eligible for sending. | Prepare a later/current permitted day normally. Do not reset unresolved claims: they remain held rather than becoming safe through expiry. |
@@ -298,7 +373,8 @@ exists to make that uncertainty visible.
 Use the [current effect matrix](STATE_AND_EFFECTS.md#output-effect-matrix) and
 retained Git/run evidence to establish what actually persisted. Recovery requires a
 reviewed resolution of that specific prefix; this guide supplies no marker-reset or
-blind resend command.
+blind resend command. The [resolve phase](#resolve-a-held-claim) covers only holds
+where nothing was confirmed or applied.
 
 For direct/card runs, read the [legacy delivery caveats](STATE_AND_EFFECTS.md#legacy-delivery-caveats)
 before rerunning after an uncertain send or a missing archive.

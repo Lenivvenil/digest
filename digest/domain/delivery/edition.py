@@ -17,6 +17,9 @@ READY_SCHEMA_VERSION = 2
 SUPPLEMENT_SCHEMA_VERSION = 3
 NATIVE_SCHEMA_VERSION = 4
 NATIVE_SUPPLEMENT_SCHEMA_VERSION = 5
+RESOLUTION_KIND = "operator_attestation"
+RESOLUTION_OUTCOMES = ("delivered", "not_delivered", "partial")
+RESOLUTION_NOTE_LIMIT = 500
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,25 @@ class _Receipts:
     state: str
     attempted: int
     confirmed: list[_ChunkReceipt]
+    applied: bool
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """Operator attestation of a held claim's visible chunk prefix; never transport evidence."""
+
+    schema: int
+    kind: str
+    transport_evidence: bool
+    ready_sha256: str
+    claim_sha256: str
+    receipts_sha256: str | None
+    owner_sha256: str
+    outcome: str
+    delivered_chunks: int
+    total_chunks: int
+    note: str
+    resolved_at: str
     applied: bool
 
 
@@ -330,6 +352,58 @@ def validate_receipts(value: dict[str, Any], ready_sha: str, claim_sha: str, tot
         raise ValueError("Invalid edition receipts; publishing blocked.") from exc
 
 
+def resolution_prefix(outcome: Any, delivered_chunks: Any, total: int) -> int:
+    """Return the attested delivered prefix length; sequential sending makes it a prefix."""
+    if outcome == "delivered" and delivered_chunks in (None, total):
+        return total
+    if outcome == "not_delivered" and delivered_chunks in (None, 0):
+        return 0
+    if outcome == "partial" and type(delivered_chunks) is int and 1 <= delivered_chunks < total:
+        return delivered_chunks
+    raise ValueError(
+        "Resolution outcome requires delivered (all chunks), not_delivered (none) "
+        "or partial with 1 <= delivered chunks < total; publishing blocked."
+    )
+
+
+def validate_resolution_note(note: Any) -> None:
+    if not isinstance(note, str) or not note.strip() or len(note) > RESOLUTION_NOTE_LIMIT:
+        raise ValueError(
+            f"Resolution note must be non-empty text of at most {RESOLUTION_NOTE_LIMIT} characters; "
+            "publishing blocked."
+        )
+
+
+def validate_resolution(
+    value: dict[str, Any],
+    ready_sha: str,
+    claim_sha: str,
+    receipts_sha: str | None,
+    total: int,
+    owner_sha: str,
+) -> None:
+    try:
+        if (
+            set(value) != set(Resolution.__dataclass_fields__)
+            or value["schema"] != SCHEMA_VERSION
+            or value["kind"] != RESOLUTION_KIND
+            or value["transport_evidence"] is not False
+            or value["ready_sha256"] != ready_sha
+            or value["claim_sha256"] != claim_sha
+            or value["receipts_sha256"] != receipts_sha
+            or value["owner_sha256"] != owner_sha
+            or value["total_chunks"] != total
+            or type(value["delivered_chunks"]) is not int
+            or type(value["applied"]) is not bool
+            or resolution_prefix(value["outcome"], value["delivered_chunks"], total) != value["delivered_chunks"]
+        ):
+            raise ValueError
+        validate_resolution_note(value["note"])
+        parse_instant(value["resolved_at"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Invalid edition resolution; publishing blocked.") from exc
+
+
 def validate_checkpoint_reference(reference: Any, digest: Any) -> None:
     if (
         not isinstance(reference, str)
@@ -368,6 +442,24 @@ def project_result(data: Edition, receipts: Receipts) -> IssueDeliveryResult:
         total_chunks=len(data.payloads),
         attempted_chunks=receipts.attempted,
         confirmed_chunks=len(receipts.confirmed),
+    )
+
+
+def project_resolution(data: Edition, delivered_chunks: int) -> IssueDeliveryResult:
+    """Project only articles fully covered by the attested prefix, as after a real send."""
+    if data.schema not in (1, 2, 3, 4, 5):
+        raise ValueError("Unsupported prepared edition schema.")
+    total = len(data.payloads)
+    return project_issue_coverage(
+        (
+            ArticleCoverage(article.full_hash, article.source, tuple(article.covering_chunks))
+            for article in data.articles
+        ),
+        vote_protocol="legacy8" if data.schema == 1 else "full32",
+        outcome="sent" if delivered_chunks == total else "failed",
+        total_chunks=total,
+        attempted_chunks=delivered_chunks,
+        confirmed_chunks=delivered_chunks,
     )
 
 
