@@ -85,6 +85,41 @@ def _pre_127(system: str) -> str:
     return system
 
 
+# Card-text reason rules from #327/#328; reverted only to rebuild historical prompt bytes.
+PRE_327_REPLACEMENTS = (
+    ("Excerpts are incomplete. Each selection reason is the published card text, not a justification: report what "
+     "the title/excerpt says and who says it. Never rate or label the item (concrete, relevant, significant, "
+     "notable) or add effects, benefits, mechanisms or context the text lacks. If only the title informs, restate "
+     "it and stop. ",
+     "Excerpts are incomplete. In each reason, state what the supplied title/excerpt actually says, then explain "
+     "relevance as an explicitly conditional inference when it is not stated by the source. Do not attribute "
+     "unstated mechanisms, implementation details, benefits or results to the article. "),
+    ("An invitation to register for or attend an upcoming webinar, conference or other event is a promised "
+     "discussion, not news, unless the supplied text itself reports a development, finding or decision. ",
+     EVENT_INVITATION),
+    ('"reason":"<card text>"', '"reason":"<brief reason>"'),
+    ("Closing contract v2 (these closing rules apply only to closing.selection, never to selections or "
+     "dispositions): return closing", "Closing contract v2: return closing"),
+    ("Choose it only if the evidence shows a positive basis and, for a beneficial act or change, who or what "
+     "benefits; its reason is card text too. The quote must support that basis. Mere human relevance, an "
+     "adverse condition, or a stated ",
+     "In reason, identify the evidenced positive basis; for a beneficial act or change, name who or what "
+     "benefits. The quote must support that basis. Mere human relevance, an adverse condition, or a stated "),
+    ("and cannot be the positive basis. Wonder", "and cannot be the positive basis. Such an item may still be an "
+     "accurate main card that states only what was opened. Wonder"),
+)
+
+
+def _pre_327(system: str) -> str:
+    for current, previous in PRE_327_REPLACEMENTS:
+        closing_rule = current.startswith(("Closing contract", "Choose it only", "and cannot"))
+        if closing_rule and "Closing contract" not in system:
+            continue
+        assert system.count(current) == 1, current[:60]
+        system = system.replace(current, previous, 1)
+    return system
+
+
 def _pre_302(system: str) -> str:
     assert system.count(CURRENT_READER) == 1
     return system.replace(CURRENT_READER, PRE_302_READER, 1)
@@ -195,7 +230,8 @@ def test_prompt_preserves_fidelity_uncertainty_and_capacity_boundaries() -> None
     assert "architect" not in system["content"].lower()
     assert "does not need a link to technology, business or the reader's work" in system["content"]
     assert "not by a general claim of usefulness" in system["content"]
-    assert "explicitly conditional" in system["content"]
+    assert "reason is the published card text, not a justification" in system["content"]
+    assert "explicitly conditional" not in system["content"]
     assert "A matching quote does not substantiate other claims" in system["content"]
     assert "do not infer that the full article" in system["content"]
     assert "Missing configured context is not negative evidence" in system["content"]
@@ -203,8 +239,9 @@ def test_prompt_preserves_fidelity_uncertainty_and_capacity_boundaries() -> None
     assert "First identify substantive supplied information" in system["content"]
     assert "A relevant question or promised discussion alone is insufficient" in system["content"]
     assert "Concrete future announcements remain eligible" in system["content"]
-    assert system["content"].count(EVENT_INVITATION) == 1
-    assert "A relevant question or promised discussion alone is insufficient. " + EVENT_INVITATION in system["content"]
+    assert "A relevant question or promised discussion alone is insufficient. An invitation to register" in (
+        system["content"]
+    )
     assert "takes effect later; distinguish attributed claims and plans" in system["content"]
     assert "distinguish attributed claims and plans from achieved outcomes" in system["content"]
     assert "All otherwise useful items beyond the detail budget MUST be deferred" in system["content"]
@@ -252,16 +289,16 @@ def test_shared_reason_qualifiers_change_only_the_exact_instruction(
     if closing is not None and closing.enabled:
         assert "CARD uses the ordinary evidence_id, reason, quote and confidence fields" in system
         assert "closing.selection must not exceed D" in system
-        assert "identify the evidenced positive basis" in system
+        assert "these closing rules apply only to closing.selection" in system
         assert "Preserve caveats and distinguish announced plans from achieved outcomes" in system
     # Golden hashes captured from the exact pre-clarification source and same synthetic inputs.
     baseline = deepcopy(messages)
-    baseline[0]["content"] = _pre_302(_pre_303(_pre_127(system))).replace(REASON_QUALIFIERS, "", 1)
+    baseline[0]["content"] = _pre_302(_pre_303(_pre_127(_pre_327(system)))).replace(REASON_QUALIFIERS, "", 1)
     assert review_prompt_hash(baseline) == baseline_hash
     assert review_prompt_hash(messages) != baseline_hash
     assert messages[1]["content"].encode() == baseline[1]["content"].encode()
     qualified = deepcopy(messages)
-    qualified[0]["content"] = _pre_302(_pre_303(_pre_127(system)))
+    qualified[0]["content"] = _pre_302(_pre_303(_pre_127(_pre_327(system))))
     current_bytes = json.dumps(qualified, sort_keys=True).encode()
     baseline_bytes = json.dumps(baseline, sort_keys=True).encode()
     assert len(current_bytes) - len(baseline_bytes) == 287
@@ -361,7 +398,8 @@ async def test_saved_old_prompt_remains_readable_and_is_not_relabelled_on_resume
         original = original_result.report
     current_messages = _messages(config)
     old_messages = deepcopy(current_messages)
-    old_messages[0]["content"] = _pre_302(_pre_303(old_messages[0]["content"])).replace(REASON_QUALIFIERS, "", 1)
+    old_system = _pre_302(_pre_303(_pre_327(old_messages[0]["content"])))
+    old_messages[0]["content"] = old_system.replace(REASON_QUALIFIERS, "", 1)
     old_hash = review_prompt_hash(old_messages)
     assert old_hash == "4beffbec078bc70d5db4ac19307d09da3b37eed715287984f3c785d53ea291e9"
     assert review_prompt_hash(current_messages) != old_hash

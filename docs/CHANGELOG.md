@@ -268,6 +268,13 @@
   Actual sender refusals still explain retained receipt evidence; status, transport
   and accounting rules are unchanged. Refs #220.
 
+- Make each review selection reason the published card text instead of a justification:
+  it reports what the title or excerpt says and who says it, never rates or labels the
+  item ("concrete", "relevant", "significant") and adds no effects, benefits or context the
+  text lacks; a title-only item is restated and nothing more. Closing rules now state
+  that they apply only to closing.selection, so the positive-basis wording no longer
+  leaks into main cards. The rubric is shorter than before. Refs #327, #328.
+
 ### Changed
 
 - Retain existing controlled validation reasons and bounded protected-content
