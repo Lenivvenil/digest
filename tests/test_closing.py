@@ -535,7 +535,7 @@ def test_disabled_wire_shape_is_stable_with_the_current_shared_prompt(tmp_path: 
     messages = build_review_messages(bundle, config.review, "en", sources=config.sources)
     prompt_hash = hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
     # Captured after the reason became the published card text (#327).
-    assert prompt_hash == "bbbb9e05a5269996e96481ff75886380c922956d4d3f56c6e82b7d85266903d7"
+    assert prompt_hash == "7b38b6c559e8e90fd3bfb18d04bf735c7f5ef41f29fd206d1d448e31b621dc12"
     # Retain the event-invitation identity before #327 as explicitly non-current.
     assert prompt_hash != "030801d5d1e852a9da4e8f5e37adf8bd035e9a7a8a61efe466013156b3041eb0"
     # Retain the reader-neutral identity before #303 as explicitly non-current.
@@ -778,7 +778,7 @@ def test_reason_is_card_text_and_the_prompt_does_not_grow(tmp_path: Path) -> Non
         bundle, config.review, "en", sources=config.sources, closing=config.closing,
     )[0]["content"]
     assert "reason is the published card text, not a justification" in plain
-    assert "Never rate or label the item" in plain and "restate it and stop" in plain
+    assert "Never rate or label the item" in plain and "in the third person, not the title verbatim" in plain
     assert "explain relevance" not in plain and "<brief reason>" not in plain
     # The review request sits close to Groq's 8,000 tokens a minute: the rubric must not grow (#327).
     # Lengths before #327 with this population: 4,742 without closing, 6,967 with it.

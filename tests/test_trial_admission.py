@@ -127,7 +127,7 @@ def test_no_trial_golden_packet_and_state_keep_baseline_with_current_prompt() ->
     # Recaptured after the #302 reader-neutral framing; the prior value followed the exact
     # 287-byte shared reason-qualifier insertion.
     # Recaptured after the #303 event-invitation rule, then after the #327 card-text reason.
-    assert packet.prompt_hash == "d32f9b8ee93d81cbd435aeaa2dca6ecd792a00d23794b8cc97c0334b77309c6b"
+    assert packet.prompt_hash == "2ec6d45bac3452c271fa09af77c8fa6ddd6736b63bd7ea29369db7df2dd08f2e"
     assert packet.prompt_hash != "a2b43cd435fbf1b9755c9a4ca713acc3c7fd14ddf733e7ddb1360deac977d855"
     assert packet.prompt_hash != "503f7d953aad2cd52d1ea6c9e92626366e0f6cf6e35aed6f062a83a35c975500"
     assert packet.prompt_hash != "f8dcdeca50f269f1f432ba918ed7df6371c46e777e8cb1b0532e8d38cd605f9c"

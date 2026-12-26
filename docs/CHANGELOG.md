@@ -301,6 +301,10 @@
   text lacks; a title-only item is restated and nothing more. Closing rules now state
   that they apply only to closing.selection, so the positive-basis wording no longer
   leaks into main cards. The rubric is shorter than before. Refs #327, #328.
+- Make the card-text reason retell the excerpt in one or two of the model's own sentences,
+  naming who reports it, in the third person and not as the bare title; the title is
+  restated only when the excerpt adds nothing. A Groq replay of the Dec 22–26 packets
+  showed the first wording turned most cards into the bare title. Refs #327.
 - Trim the compact Telegram footer. A successfully translated edition no longer shows
   the machine-translation notice or its "Автоматический обзор RSS-выдержек." lead, so it
   ends with the last card and the one vote line; the translation failure notice stays.
