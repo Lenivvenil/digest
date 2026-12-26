@@ -600,7 +600,9 @@ release milestones.
 
 New daily Markdown files link to their sibling `.review.json` for the full
 blind-review report. The reader edition retains source evidence, material
-qualifications and a concise source/translation notice. Static labels follow the
+qualifications and a concise source/translation notice; the compact Telegram
+message omits the notice of a successful translation and keeps a failure notice
+(#346). Static labels follow the
 configured presentation language even when generated prose falls back to
 canonical English. A closed vocabulary combines repeated process caveats;
 unknown caveats stay verbatim. Search-failure counts, readiness/scope caveats and
@@ -609,7 +611,9 @@ the distinction between contextual risk and contradiction remain visible. Full
 
 This changes only newly rendered presentation. Original quotations, canonical
 records and translation request/cache identities are unchanged. License credits
-keep their complete reviewed text and URL. Paragraph/sentence-aware splitting
+keep their complete reviewed text and URL in the archive and ready metadata; the
+compact Telegram card shows them as one short line with the licence linked (#346,
+ADR-0014). Paragraph/sentence-aware splitting
 remains lossless and can still split an oversized sentence at word boundaries.
 Existing immutable fragments, ready payloads and receipts are not rewritten.
 Inspect already-pending fragments before promising the next edition uses the new

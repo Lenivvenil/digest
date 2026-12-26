@@ -285,6 +285,15 @@
   Actual sender refusals still explain retained receipt evidence; status, transport
   and accounting rules are unchanged. Refs #220.
 
+- Trim the compact Telegram footer. A successfully translated edition no longer shows
+  the machine-translation notice or its "Автоматический обзор RSS-выдержек." lead, so it
+  ends with the last card and the one vote line; the translation failure notice stays.
+  A reviewed OGL notice on a card is shown as one line "Источник: <publisher>, лицензия
+  OGL v3.0" (English "Source: <publisher>, licence OGL v3.0") with the licence linked,
+  placed with the votes. Both changes are made at compact render time: the Markdown
+  archive, the attributed card and the ready metadata keep the full notices, and the
+  `cards` mode is unchanged. Refs #346.
+
 ### Changed
 
 - Retain existing controlled validation reasons and bounded protected-content
