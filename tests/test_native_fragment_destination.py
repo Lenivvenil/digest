@@ -381,7 +381,7 @@ async def test_native_fragment_consumption_depends_on_its_coverage_not_later_unk
     from digest.presentation import telegram
 
     labels = dict(telegram._LABELS["ru"])
-    labels["feedback"] = "Unrelated footer text " * 400
+    labels["feedback_links"] = "Unrelated footer text " * 400
     with patch("digest.presentation.telegram._labels", return_value=labels):
         cfg, pending, _ = _project_next(monkeypatch)
         manifest, ready = _import(cfg, pending)

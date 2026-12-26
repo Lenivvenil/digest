@@ -235,6 +235,40 @@ HTTP/`ok` check and coarse reservation. Legacy cards retain their retry/fallback
 policy. No schema, identity, receipt history or automatic resend policy changes.
 
 
+## 2026-12-25 amendment: marked-up cards with in-text votes (#331)
+
+The edition stays one logical issue. Each card is now a MarkdownV2 block: a bold title
+linking to the article, an italic "category · source" line, the plain body (including
+any reviewed source credit with its licence URL), and a last line with two vote links,
+"👍 Полезно" and "👎 Мимо", separated by three non-breaking spaces. Each link carries the
+same full article token and `?start=vote_…` URL that the reply keyboard carried, so
+ADR-0006 collection and vote identity are unchanged. Card numbers are gone and compact
+payloads no longer carry `reply_markup`. Without `telegram.bot_username` the card ends
+with its plain token and the `/vote` command footer remains. The footer instruction is
+one line; comparison, supplement and footer stay plain text.
+
+Messages break only between blocks, so a card and its votes always share a message.
+Only a card longer than one message is cut, inside its body: the title stays in the
+first part and the votes in the last. Each message reserves room for the separator
+that trails it, and joining all messages still reproduces the whole encoded issue.
+Article, supplement and comparison coverage come from the same blocks, so a partial
+delivery credits only cards whose messages all arrived. A placement can no longer
+split a card that fits one message; it moves the whole card instead. With no keyboard,
+the comparison gate catches a moved vote through the moved card's coverage.
+
+Compact sending still has no plain-text fallback, so a markup error would cost the
+whole edition. Link destinations use the existing destination escaping; an article
+address that is not an absolute http(s) URL is shown as plain text under a bold title
+instead of becoming a link. A title or URL that cannot fit one message with its votes
+fails before freezing or dispatch. Reactions, inline buttons inside text, link
+previews, the `cards` mode and the ready schema are unchanged.
+
+Rollout replaces the engine between editions. A frozen ready edition keeps its old
+bytes and keyboard. A native edition prepared before the change and not yet accepted
+is rejected at import, because import renders it again and compares. If owner testing
+shows that an in-text link does not reach Start reliably on a phone, keep the card
+markup and restore the keyboard rather than adding a second format.
+
 ## Native counterevidence destinations
 
 The native destination reuses the existing immutable fragment and per-attempt

@@ -3,6 +3,17 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Render compact cards as MarkdownV2 blocks with their votes inside the text: a bold
+  title linking to the article, an italic "category · source" line, the plain body, and
+  a last line with "👍 Полезно" and "👎 Мимо" links (English "👍 Useful", "👎 Not useful")
+  that carry the same full vote token as the former buttons. Card numbers and the
+  compact `reply_markup` keyboard are removed; without a bot username the `/vote`
+  fallback stays. Messages break only between cards, and only a card longer than one
+  message is cut inside its body, title first and votes last, so a partial delivery
+  credits only cards that fully arrived. The compact footer instruction is one line
+  under its own label; `cards` mode is unchanged. Ready editions frozen before rollout
+  keep their bytes, and an unaccepted native edition prepared before it is rejected at
+  import. Refs #331.
 - Space Groq routes around the title shortlist. When the review primary is on a
   tight-TPM provider (Groq's free tier allows 8,000 tokens a minute), a shortlist
   attempt on it leaves the 60 s not-before that the secondary already had, the review
