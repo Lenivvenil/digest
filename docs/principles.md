@@ -66,7 +66,7 @@ Owner clarification, 2026-10-04: Claude review is optional.
 - [ ] When both reviews are performed, disagreements between Claude and Codex are resolved in the PR thread (consensus or a recorded disagreement)
 - [ ] Human self-review is complete
 - [ ] Security scans are clean: `uv pip audit` / `cargo audit` / `npm audit --audit-level=high` / `govulncheck`, depending on the language
-- [ ] Documentation is updated: README (for public changes), the relevant runbook, and CHANGELOG. The historical release-please workflow is not installed in tracked CI.
+- [ ] Documentation is updated: README (for public changes), the relevant runbook, and a changelog fragment in `docs/changelog.d/`. The historical release-please workflow is not installed in tracked CI.
 - [ ] CI is green for all required jobs
 - [ ] Conventional Commits are used; where the local governance-hook is installed, its check has passed
 - [ ] The PR body references the implementing issue and applicable ADR. Use `Closes #NNN` only when all issue acceptance is met; partial changes reference the issue without auto-closing unfinished work.

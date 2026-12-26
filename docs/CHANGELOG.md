@@ -2,6 +2,9 @@
 
 ## [Unreleased] — Reliability rehabilitation
 
+Changes after 26 December 2026 are kept as one file each in [changelog.d](changelog.d/README.md)
+until the next release moves them here.
+
 ### Changed
 - Render compact cards as MarkdownV2 blocks with their votes inside the text: a bold
   title linking to the article, an italic "category · source" line, the plain body, and

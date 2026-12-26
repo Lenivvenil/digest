@@ -35,6 +35,10 @@ Tracked discipline: [#148](https://github.com/Lenivvenil/digest/issues/148).
 - A blocked board update, deployment, check or cleanup is unfinished. Record the
   specific blocker and continue independent authorized work; never report a step as
   completed without readback evidence.
+- Never edit `docs/CHANGELOG.md` in a PR; it is assembled only at release. A PR with a
+  user- or operator-visible change adds one new file `docs/changelog.d/<issue>-<slug>.md`
+  as [its README](docs/changelog.d/README.md) describes. Never edit or rename another
+  PR's fragment, so two open PRs never conflict over the changelog.
 - Maintain code, comments, documentation, ADRs, issues, PRs and commit messages in
   English. Preserve historical discussions, quoted source evidence and deliberately
   localized product output; this does not authorize publishing private runtime data.
