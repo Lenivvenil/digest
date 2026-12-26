@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING, Any
 from digest.domain.catalog.articles import article_hash
 from digest.domain.delivery.outcomes import article_vote_token
 from digest.domain.delivery.supplement import SupplementCoverage
-from digest.presentation import publication_language
+from digest.presentation import publication_language, translated_overview_basis
+from digest.presentation.source_attribution import split_short_credit
 from digest.presentation.supplement import signal_text, split_supplement
 
 if TYPE_CHECKING:
@@ -29,6 +30,7 @@ _LABELS = {
         "feedback_plain": "Votes are processed on digest runs; private owner chat only.",
         "fallback": "Or send /vote g {hash} (good) or /vote b {hash} (bad).",
         "feedback_links": "After voting, press Start; the vote counts in the next edition.",
+        "credit": "Source: {publisher}, licence ",
         "vote_g": "👍 Useful",
         "vote_b": "👎 Not useful",
         "irritator": "Irritator",
@@ -41,6 +43,7 @@ _LABELS = {
         "feedback_plain": "Оценки обрабатываются при запусках дайджеста; только личный чат владельца.",
         "fallback": "Или отправьте /vote g {hash} (полезно) либо /vote b {hash} (неполезно).",
         "feedback_links": "После оценки нажмите Start, и голос учтётся в следующем выпуске.",
+        "credit": "Источник: {publisher}, лицензия ",
         "vote_g": "👍 Полезно",
         "vote_b": "👎 Мимо",
         "irritator": "Раздражатор",
@@ -286,6 +289,15 @@ def _card_block(article: ArticleSummary, full_hash: str, username: str, labels: 
     if byline:
         head.append(f"_{escape_markdownv2(byline)}_")
     token = article_vote_token(full_hash, "full32")
+    body, credit = split_short_credit(article.summary)
+    # A reviewed licence notice becomes one short line with the licence as a link (#346);
+    # it sits with the votes, so it is never cut away from the card's last message.
+    credit_line = (
+        escape_markdownv2(labels["credit"].format(publisher=credit.publisher))
+        + f"[{escape_markdownv2(credit.licence)}]({escape_markdownv2_url(credit.licence_url)})\n"
+        if credit is not None
+        else ""
+    )
     if username:
         votes = _VOTE_GAP.join(
             f"[{escape_markdownv2(labels['vote_' + kind])}]"
@@ -295,7 +307,26 @@ def _card_block(article: ArticleSummary, full_hash: str, username: str, labels: 
     else:
         votes = escape_markdownv2(f"[{token}]")
     heading = "\n".join(head)
-    return _CompactBlock(article.summary, heading + "\n" if article.summary else heading, "\n" + votes)
+    return _CompactBlock(body, heading + "\n" if body else heading, "\n" + credit_line + votes)
+
+
+def _compact_reader_notice(notice: str, config: Any) -> str:
+    """Leave the successful machine-translation notice to the archive (#346).
+
+    Only the exact fixed copy of a ``translated`` result is removed, with the lead that
+    accompanies it alone; the failure notice and any other text stay in the message.
+    """
+    if not notice or not getattr(getattr(config, "translation", None), "enabled", False):
+        return notice
+    from digest.translation import TranslationResult
+
+    language = publication_language(config)
+    translated = TranslationResult({}, "translated").notice_for(language)
+    if notice in (translated, translated_overview_basis(language) + translated):
+        return ""
+    if notice.endswith(_BLOCK_SEPARATOR + translated):
+        return notice[: -len(_BLOCK_SEPARATOR + translated)]
+    return notice
 
 
 def _pack_blocks(
@@ -378,6 +409,7 @@ def render_compact_publication(
         blocks.append(_card_block(article, full_hash, username, labels))
         ranges.append(_IssueArticleRange(0, 0, full_hash, article.source))
 
+    notice = _compact_reader_notice(notice, config)
     footer = [notice] if notice else []
     if articles:
         if username:

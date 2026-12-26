@@ -1220,3 +1220,116 @@ def test_card_heading_that_cannot_fit_one_message_fails_before_dispatch(monkeypa
         render_compact_publication([_make_top(title="t" * 3700)], config, "")
     with pytest.raises(ValueError, match="neither a title nor a link"):
         render_compact_publication([_make_top(title=" ", link="")], config, "")
+
+
+def _translated_config(language: str = "ru", *, enabled: bool = True) -> Any:
+    config = _make_config()
+    config.telegram.bot_username = "example_digest_bot"
+    config.radar = SimpleNamespace(language="en")
+    config.translation = SimpleNamespace(enabled=enabled, target_language=language)
+    return config
+
+
+def _issue_plain(articles: list[Any], config: Any, notice: str) -> str:
+    from digest.presentation.telegram import render_compact_publication
+
+    rendered = render_compact_publication(articles, config, notice)
+    return _parse_messages([chunk.text for chunk in rendered.chunks])[0]
+
+
+@pytest.mark.parametrize("language", ["ru", "uz"])
+def test_translated_edition_ends_with_last_card_and_one_vote_line(language: str) -> None:
+    from digest.presentation import translated_overview_basis
+    from digest.translation import TranslationResult
+
+    config = _translated_config(language)
+    cards = [_make_top(title=f"Card {index}", link=f"https://a.test/{index}", summary=f"Body {index}.")
+             for index in range(2)]
+    translated = TranslationResult({}, "translated").notice_for(language)
+    good, bad = ("👍 Полезно", "👎 Мимо") if language == "ru" else ("👍 Useful", "👎 Not useful")
+    vote_line = (
+        "После оценки нажмите Start, и голос учтётся в следующем выпуске."
+        if language == "ru" else "After voting, press Start; the vote counts in the next edition."
+    )
+    expected = "\n\n".join(_card_plain(card, good, bad) for card in cards) + "\n\n" + vote_line
+    # The reader notice of a review-led edition, the bare status line, and a legacy summary footer.
+    assert _issue_plain(cards, config, translated_overview_basis(language) + translated) == expected
+    assert _issue_plain(cards, config, translated) == expected
+    assert _issue_plain(cards, config, "Обзор дня.\n\n" + translated) == (
+        expected.removesuffix(vote_line) + "Обзор дня.\n" + vote_line
+    )
+
+
+@pytest.mark.parametrize("language", ["ru", "uz"])
+def test_failed_translation_keeps_its_notice_in_the_message(language: str) -> None:
+    from digest.presentation import translated_overview_basis
+    from digest.translation import TranslationResult
+
+    config = _translated_config(language)
+    failure = TranslationResult({}, "fallback").notice_for(language)
+    notice = translated_overview_basis(language) + failure
+    plain = _issue_plain([_make_top()], config, notice)
+    assert plain.endswith("\n\n" + notice + "\n" + plain.rsplit("\n", 1)[1])
+    assert failure in plain
+
+
+def test_translated_notice_stays_when_translation_is_not_enabled() -> None:
+    from digest.translation import TranslationResult
+
+    translated = TranslationResult({}, "translated").notice_for("ru")
+    assert translated in _issue_plain([_make_top()], _translated_config(enabled=False), translated)
+
+
+@pytest.mark.parametrize(
+    ("feed", "publisher"),
+    [
+        ("https://www.england.nhs.uk/feed/", "NHS England"),
+        ("https://www.gov.uk/search/news-and-communications.atom?organisations%5B%5D=environment-agency",
+         "Environment Agency"),
+    ],
+)
+@pytest.mark.parametrize("language", ["ru", "en"])
+@pytest.mark.parametrize("limit", [3800, 400])
+def test_licensed_card_carries_one_short_credit_line_with_licence_link(
+    monkeypatch: pytest.MonkeyPatch, feed: str, publisher: str, language: str, limit: int,
+) -> None:
+    from digest.presentation.source_attribution import OGL_V3_URL, SOURCE_CREDITS
+    from digest.presentation.telegram import render_compact_publication
+
+    monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", limit)
+    config = _translated_config(language, enabled=language == "ru")
+    config.radar = SimpleNamespace(language=language)
+    body = "Flood warnings were lifted (river levels fell) after 3.5 days. " * 6
+    card = _make_top(title="River levels", link="https://www.gov.uk/news/river", summary=body.strip(),
+                     source="Gov feed", category="Environment")
+    credited = _make_top(title=card.title, link=card.link, summary=f"{card.summary}\n\n{SOURCE_CREDITS[feed]}",
+                         source=card.source, category=card.category)
+    rendered = render_compact_publication([credited], config, "")
+    texts = [chunk.text for chunk in rendered.chunks]
+    plain, entities, starts = _parse_messages(texts)
+    line = (f"Источник: {publisher}, лицензия OGL v3.0" if language == "ru"
+            else f"Source: {publisher}, licence OGL v3.0")
+    good, bad = ("👍 Полезно", "👎 Мимо") if language == "ru" else ("👍 Useful", "👎 Not useful")
+    assert plain.startswith(_card_plain(card, good, bad).replace(f"\n{good}", f"\n{line}\n{good}"))
+    assert plain.count(line) == 1 and "Open Government Licence" not in plain and OGL_V3_URL not in plain
+    licence = [(plain[start:end], url, start) for kind, start, end, url in entities if kind == "link"
+               and url == OGL_V3_URL]
+    assert [(text, url) for text, url, _ in licence] == [("OGL v3.0", OGL_V3_URL)]
+    # The credit sits with the votes in the card's last message, even when its body is cut.
+    assert max(index for index, first in enumerate(starts) if first <= licence[0][2]) == (
+        rendered.articles[0].covering_chunks[-1]
+    )
+    if limit == 400:
+        assert len(rendered.articles[0].covering_chunks) > 1
+
+
+def test_only_the_exact_reviewed_notice_is_shortened() -> None:
+    from digest.presentation.source_attribution import SOURCE_CREDITS, split_short_credit
+
+    credit = SOURCE_CREDITS["https://www.england.nhs.uk/feed/"]
+    assert split_short_credit(credit)[0] == "" and split_short_credit(credit)[1] is not None
+    for summary in ("Body.", f"Body. {credit}", f"Body.\n\n{credit} edited", f"Body.\n\n{credit.upper()}"):
+        assert split_short_credit(summary) == (summary, None)
+    config = _translated_config("ru")
+    plain = _issue_plain([_make_top(summary=f"Body.\n\n{credit} edited")], config, "")
+    assert f"{credit} edited" in plain and "лицензия OGL" not in plain
