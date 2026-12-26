@@ -177,6 +177,21 @@ def read_packet(report_sha: str, cache_dir: str | Path) -> CandidatePacket:
     return _decode_packet(_report_record(report_sha, cache_dir), cache_dir)
 
 
+def report_keys(cache_dir: str | Path) -> list[str]:
+    """Saved report names, unvalidated; each is checked when it is read."""
+    directory = Path(cache_dir) / "candidate_reports"
+    return sorted(path.stem for path in directory.glob("*.json")) if directory.is_dir() else []
+
+
+def report_planned_at(report_sha: str, cache_dir: str | Path) -> str:
+    """The frozen attempt time from a verified envelope, without reading its sources."""
+    raw = _report_record(report_sha, cache_dir)["packet"]
+    planned_at = raw.get("planned_at") if isinstance(raw, dict) else None
+    if not isinstance(planned_at, str):
+        raise ValueError("Candidate report lacks its attempt time.")
+    return planned_at
+
+
 def _validate_handoffs(record: dict[str, Any]) -> None:
     handoffs = record.get("report_handoffs", {})
     if (

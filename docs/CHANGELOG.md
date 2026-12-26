@@ -185,6 +185,16 @@
   contracts and existing publication artifacts remain intact. Offline structural
   checks do not establish live semantic usefulness or runtime deployment. Refs #77.
 
+### Added
+- Show in `/bubble`, per category, how many distinct items the review model saw on the
+  last seven UTC dates and how many of them were published, categories with nothing
+  published first. Items come from saved review packets that at least one model
+  answered; a repeated item counts once, a date with no answered packet is shown as a
+  gap, an unreadable packet is skipped and counted. The reply also lists the sources
+  with the highest and lowest published/seen ratios, the share of the three
+  most-included sources, and the shown categories with no votes. When the reply would
+  pass Telegram's 4096-character limit, publishing categories are dropped first. Refs #326.
+
 ### Fixed
 - Carry eligible retained counterevidence fragments through exact accepted native
   composition, archive, schema-5 readiness, reservation, fragment-specific receipt

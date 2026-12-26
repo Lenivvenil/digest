@@ -81,7 +81,8 @@ This is a reviewable alternative, not a claim of free account entitlement or com
 [#55](https://github.com/Lenivvenil/digest/issues/55) acceptance.
 
 The owner-only `/bubble` command reports recorded source-inclusion counts and their
-evenness across seven UTC calendar dates. It does not measure viewpoint diversity;
+evenness across seven UTC calendar dates, and per category how many items the review
+model saw and how many were published. It does not measure viewpoint diversity;
 see the [report's window and limits](docs/OPERATIONS.md#source-inclusion-report).
 
 <a id="quick-start"></a>
