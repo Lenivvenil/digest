@@ -42,6 +42,7 @@ from digest.preparation import (
     persist_accepted_preparation,
     save_preparation,
 )
+from digest.presentation.source_attribution import OGL_V3_URL
 from digest.radar.collector import Article, article_hash
 from digest.radar.summarizer import ArticleSummary
 from scripts.review_fixture import fixture_config
@@ -735,6 +736,8 @@ async def test_selected_closing_is_final_identical_card_in_archive_and_frozen_ed
     assert published[0]["summary"].replace("\n", "\n> ") in markdown
     assert markdown.count(NHS_CREDIT) == 1
     assert markdown.count(EA_CREDIT) == 1
+    if translation == "translated":
+        assert "Машинный перевод; точность смысла независимо не проверена." in markdown
     assert _canonical(json.loads(Path(stats.review_checkpoint).read_text())) == _canonical(
         asdict(snapshot.review_report)
     )
@@ -747,9 +750,16 @@ async def test_selected_closing_is_final_identical_card_in_archive_and_frozen_ed
     assert set(closing["card"]) == {"title", "link", "source", "category", "summary"}
     assert len(closing["covering_chunks"]) == 1
     chunk = frozen["payloads"][closing["covering_chunks"][0]]["text"]
-    assert escape_markdownv2(presented.summary) in chunk and f"]({card.link})*" in chunk
+    # The frozen card keeps the full reviewed notice; the message shows one short licence line (#346).
+    body = escape_markdownv2(f"{prefix}{card.summary}")
+    short = "\nИсточник: NHS England, лицензия [OGL v3\\.0](" + OGL_V3_URL + ")\n"
+    assert body + short in chunk and f"]({card.link})*" in chunk
+    assert escape_markdownv2(NHS_CREDIT) not in chunk and escape_markdownv2(EA_CREDIT) not in chunk
+    assert chunk.count("[OGL v3\\.0](") == 2  # main gov.uk card and the closing card
+    if translation == "translated":
+        assert "Машинный перевод" not in "".join(payload["text"] for payload in frozen["payloads"])
     assert all("reply_markup" not in payload for payload in frozen["payloads"])
-    votes = chunk.rsplit(escape_markdownv2(presented.summary), 1)[1]
+    votes = chunk.rsplit(short, 1)[1]
     assert f"?start=vote_g_{closing['full_hash']})" in votes and f"?start=vote_b_{closing['full_hash']})" in votes
     ready_bytes = Path(".cache", READY_FILE).read_bytes()
     config.translation = SimpleNamespace(enabled=True)

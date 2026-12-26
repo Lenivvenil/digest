@@ -82,7 +82,7 @@ def reader_publication_notice(
     canonical: str, presented: str, result: ResolvedReview | None, config: Config,
 ) -> str:
     """Localize only recognized deterministic status, after unchanged translation work."""
-    from digest.presentation import publication_language
+    from digest.presentation import publication_language, translated_overview_basis
     from digest.presentation.review import primary_notice
     from digest.translation import TranslationResult
 
@@ -104,11 +104,7 @@ def reader_publication_notice(
             for status in ("translated", "fallback"):
                 suffix = TranslationResult({}, status).notice_for(language)
                 if presented.endswith(suffix):
-                    basis = (
-                        "Автоматический обзор RSS-выдержек. "
-                        if language == "ru" else "Automated overview of RSS excerpts. "
-                    )
-                    return basis + suffix
+                    return translated_overview_basis(language) + suffix
             return presented  # Unrecognized text is never guessed at or silently trimmed.
         return notice
     return presented

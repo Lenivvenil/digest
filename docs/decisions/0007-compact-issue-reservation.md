@@ -269,6 +269,27 @@ is rejected at import, because import renders it again and compares. If owner te
 shows that an in-text link does not reach Start reliably on a phone, keep the card
 markup and restore the keyboard rather than adding a second format.
 
+## 2026-12-26 amendment: no success notice in the compact message (#346)
+
+The compact Telegram message no longer shows the publication-level notice of a
+successful machine translation ("Машинный перевод; точность смысла независимо не
+проверена." or its English copy), nor the "Автоматический обзор RSS-выдержек." lead
+when it only accompanies that notice. A translated edition ends with its last card
+and the one vote line. The failure notice ("Перевод недоступен или неполон; сохранён
+исходный английский текст.") still appears, with its lead, because it reports a real
+fault. The rendering removes only the exact fixed copy of a `translated` result, and
+only when translation is enabled; a legacy footer keeps its summary text and loses
+only the trailing status line. Any other notice text is left as it is.
+
+The change is at compact render time. The accepted publication text, the Markdown
+archive and the ready `presentation_metadata` keep the notice unchanged, so the
+archive still records that the prose was machine-translated. The `cards` mode and the
+post-delivery supplement are unchanged. A reviewed licence notice on a card is now
+one short line with the licence as a link, placed with the votes; see the
+2026-12-26 section of ADR-0014. As with #331, already frozen editions keep their
+bytes, and a native edition prepared before the change and not yet accepted is
+rejected at import because its rendered payload differs.
+
 ## Native counterevidence destinations
 
 The native destination reuses the existing immutable fragment and per-attempt

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from digest.domain.catalog.occurrences import occurrence_sha256 as _occurrence_sha256
@@ -12,18 +12,48 @@ if TYPE_CHECKING:
     from digest.domain.editorial.summaries import ArticleSummary
 
 
+OGL_V3_URL = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+
 # Reviewed source-specific presentation notices, not source activation or inferred
 # licensing facts. Match the exact feed URL; unfamiliar bindings need review.
 SOURCE_CREDITS = {
-    "https://www.england.nhs.uk/feed/": (
-        "NHS England RSS feeds. Open Government Licence v3.0: "
-        "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
-    ),
+    "https://www.england.nhs.uk/feed/": f"NHS England RSS feeds. Open Government Licence v3.0: {OGL_V3_URL}",
     "https://www.gov.uk/search/news-and-communications.atom?organisations%5B%5D=environment-agency": (
-        "Contains public sector information licensed under the Open Government Licence v3.0. "
-        "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        f"Contains public sector information licensed under the Open Government Licence v3.0. {OGL_V3_URL}"
     ),
 }
+
+# Reviewed publisher and licence for each notice above, used only by the compact Telegram
+# card (#346). The archive and frozen card keep the full notice text unchanged.
+_SHORT_CREDITS = {
+    SOURCE_CREDITS["https://www.england.nhs.uk/feed/"]: ("NHS England", "OGL v3.0", OGL_V3_URL),
+    SOURCE_CREDITS[
+        "https://www.gov.uk/search/news-and-communications.atom?organisations%5B%5D=environment-agency"
+    ]: ("Environment Agency", "OGL v3.0", OGL_V3_URL),
+}
+
+
+@dataclass(frozen=True)
+class ShortCredit:
+    """A reviewed notice reduced to its publisher and licence name with the licence address."""
+
+    publisher: str
+    licence: str
+    licence_url: str
+
+
+def split_short_credit(summary: str) -> tuple[str, ShortCredit | None]:
+    """Separate a trailing reviewed notice from a presented card body for compact rendering.
+
+    Only the exact reviewed literals appended by ``attribute_source_card`` are recognized;
+    any other text, including an edited notice, stays in the body unchanged.
+    """
+    for notice, (publisher, licence, url) in _SHORT_CREDITS.items():
+        if summary == notice:
+            return "", ShortCredit(publisher, licence, url)
+        if summary.endswith("\n\n" + notice):
+            return summary[: -len(notice) - 2], ShortCredit(publisher, licence, url)
+    return summary, None
 
 
 def supports_source_attribution(source_url: str) -> bool:

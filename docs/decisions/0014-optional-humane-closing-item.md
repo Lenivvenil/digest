@@ -295,6 +295,26 @@ Source terms: [NHS](https://www.england.nhs.uk/terms-and-conditions-2/),
 [GOV.UK feeds](https://www.gov.uk/help/terms-conditions),
 [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
+### Short licence line in the compact message — 2026-12-26 amendment (#346)
+
+The reviewed notices above stay as they are in the attributed card, the Markdown
+archive and the ready edition metadata. Only the compact Telegram rendering shortens
+them: a card body that ends with one of the exact reviewed literals shows, in its
+place, one line "Источник: <publisher>, лицензия OGL v3.0" (English publication:
+"Source: <publisher>, licence OGL v3.0") with "OGL v3.0" linking to the licence text.
+The publisher is a reviewed literal per binding, "NHS England" or "Environment
+Agency", not the configured source name or a model output. An edited or unknown
+notice is not recognized and stays in the body unchanged.
+
+The line is built at render time rather than at attribution time. The rendered body
+is escaped plain text, so a link can only be added as markup outside it, and keeping
+the attributed card unchanged leaves the frozen card, translation inputs, protected
+content and the archive as they were. The line sits with the votes, so it is never
+cut away from the card's last message; the one-chunk preflight for attributed cards
+is unchanged. OGL v3 asks for the source to be acknowledged and, where possible, a
+link to the licence; the short line is read as meeting that. This is a reading, not
+a legal opinion, and attribution is not removed.
+
 ## Initial source and capacity profile
 
 A minimal activation profile uses these two text-only feeds with explicit seven-day
