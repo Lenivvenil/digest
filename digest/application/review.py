@@ -206,8 +206,8 @@ _sleep = asyncio.sleep
 async def _await_route_spacing(execution: ModelExecution, config: Config, model: ReviewModelConfig) -> None:
     """Honour a not-before instant that an earlier same-run call left for this route (#324).
 
-    Only the title shortlist sets one, after it used the review secondary's route,
-    so a fallback review does not land inside the same provider's token minute.
+    Only the title shortlist sets one, after it used the review secondary's route or a
+    route of a tight-TPM provider, so a review does not land inside that token minute.
     """
     ready = execution.request_state(config.llm).route_not_before.get((model.provider, model.model), 0.0)
     wait = ready - _monotonic()
@@ -244,6 +244,7 @@ async def run_primary_review(
     delivery_config = replace(config, llm=replace(config.llm, max_retries=0))
     delivery_execution = execution.share_initialized(config.llm)
     rejections: list[HTTPRejection] = []
+    await _await_route_spacing(delivery_execution, delivery_config, settings.primary)
     primary = await _review_slot(
         "primary",
         settings.primary,

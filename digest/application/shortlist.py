@@ -38,8 +38,16 @@ SHORTLIST_MAX_OUTPUT_TOKENS = 512
 # so its cap leaves room to reason; Groq keeps the tight cap for its per-minute budget.
 SHORTLIST_GEMINI_MAX_OUTPUT_TOKENS = 2048
 SHORTLIST_MAX_PICKS = 30
-# A review fallback on the route the shortlist used waits this long after it (Groq TPM).
+# A review call on a spaced route the shortlist used waits this long after it (Groq TPM).
 SECONDARY_ROUTE_SPACING_SECONDS = 60.0
+# Providers whose free tier allows only a few thousand tokens per minute (Groq: 8,000), so a
+# shortlist and a review request cannot share one minute on the same route. The review
+# secondary is always spaced as before; a primary route is spaced only for these providers.
+SPACED_PROVIDERS = frozenset({"groq"})
+
+
+def _spaced(route: tuple[str, str], secondary_route: tuple[str, str]) -> bool:
+    return route == secondary_route or route[0] in SPACED_PROVIDERS
 # Review primary, its one bounded 5xx retry and the fallback.
 REVIEW_REQUEST_RESERVE = 3
 MAX_TITLE_CHARS = 240
@@ -152,6 +160,8 @@ def shortlist_gate(
     on the same route waits, so that wait never breaches the managed deadline.
     With ``secondary_first`` the single attempt goes to the secondary route, so it
     needs only that spacing on top of the base reserve, not the primary's timeout.
+    A primary on a spaced provider makes the review primary wait too, so even the
+    single primary attempt then has to afford the spacing.
     """
     slack = review_execution.managed_deadline_slack(config, now)
     attempts = 1 if secondary_first else 2
@@ -160,7 +170,10 @@ def shortlist_gate(
             if slack < SHORTLIST_DEADLINE_RESERVE_SECONDS + SECONDARY_ROUTE_SPACING_SECONDS:
                 return 0, "deadline"
         else:
-            if slack < SHORTLIST_DEADLINE_RESERVE_SECONDS:
+            primary_wait = (
+                SECONDARY_ROUTE_SPACING_SECONDS if config.review.primary.provider in SPACED_PROVIDERS else 0.0
+            )
+            if slack < SHORTLIST_DEADLINE_RESERVE_SECONDS + primary_wait:
                 return 0, "deadline"
             if slack < (SHORTLIST_DEADLINE_RESERVE_SECONDS + SHORTLIST_REQUEST_TIMEOUT_SECONDS
                         + SECONDARY_ROUTE_SPACING_SECONDS):
@@ -284,7 +297,7 @@ async def _run_shortlist(
             picks, usage = [], None
         finally:
             route = (model.provider, model.model)
-            if route == secondary_route and state.requests_attempted > before:
+            if _spaced(route, secondary_route) and state.requests_attempted > before:
                 state.route_not_before[route] = max(
                     state.route_not_before.get(route, 0.0), _monotonic() + SECONDARY_ROUTE_SPACING_SECONDS,
                 )
