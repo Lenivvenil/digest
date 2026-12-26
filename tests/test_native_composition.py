@@ -353,7 +353,7 @@ def test_legacy_projected_v1_bytes_remain_identical_to_frozen_checkpoint() -> No
     # planning prompt hash, after #331, whose card markup and in-text votes alter only
     # the rendered payloads (no reply keyboard), after the #327 review prompt, and after
     # #346, whose short licence line alters only the rendered gov.uk card payload.
-    assert pending.projection.sha256 == "7c8d4725beaa0f8dc99bd9867f02c841f66ecb61f2b0accd7484fc3f40b5ba11"
+    assert pending.projection.sha256 == "e6653201becdb7d10ae00e5581cbd8820257b691fba66dcb4bdc28eb1cc97d2a"
     assert pending.projection.sha256 != "f84152c7f4f3b5af93dbec78a1d26e028bdb64d62fb4ed8ab34f42f9e30928df"
     assert pending.projection.sha256 != "b92c8eef36c198976c620097f02e03b3f00df515ac5b483f08b6c3413c02a5dd"
     assert pending.projection.sha256 != "cffd463439bce09953738157ab5bf73d4cb9728a9b83371aa3988a2bd9ec951d"

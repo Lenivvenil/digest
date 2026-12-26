@@ -87,10 +87,10 @@ def _pre_127(system: str) -> str:
 
 # Card-text reason rules from #327/#328; reverted only to rebuild historical prompt bytes.
 PRE_327_REPLACEMENTS = (
-    ("Excerpts are incomplete. Each selection reason is the published card text, not a justification: report what "
-     "the title/excerpt says and who says it. Never rate or label the item (concrete, relevant, significant, "
-     "notable) or add effects, benefits, mechanisms or context the text lacks. If only the title informs, restate "
-     "it and stop. ",
+    ("Excerpts are incomplete. Each selection reason is the published card text, not a justification: in one or two "
+     "sentences of your own, say what the excerpt reports and who reports it, in the third person, not the title "
+     "verbatim. Never rate or label the item (concrete, relevant, significant) or add effects, benefits or context "
+     "the text lacks. If the excerpt adds nothing, restate the title's claim. ",
      "Excerpts are incomplete. In each reason, state what the supplied title/excerpt actually says, then explain "
      "relevance as an explicitly conditional inference when it is not stated by the source. Do not attribute "
      "unstated mechanisms, implementation details, benefits or results to the article. "),
@@ -98,6 +98,8 @@ PRE_327_REPLACEMENTS = (
      "discussion, not news, unless the supplied text itself reports a development, finding or decision. ",
      EVENT_INVITATION),
     ('"reason":"<card text>"', '"reason":"<brief reason>"'),
+    ("useful items in priority order. Publication capacity", "useful items in priority order. This is a "
+     "response-detail budget, not an editorial rejection rule. Publication capacity"),
     ("Closing contract v2 (these closing rules apply only to closing.selection, never to selections or "
      "dispositions): return closing", "Closing contract v2: return closing"),
     ("Choose it only if the evidence shows a positive basis and, for a beneficial act or change, who or what "
