@@ -289,6 +289,8 @@ def _same_synthesis_layout(baseline: Any, candidate: Any) -> bool:
         and [(item.full_hash, item.source, item.covering_chunks) for item in baseline.articles]
         == [(item.full_hash, item.source, item.covering_chunks) for item in candidate.articles]
         and baseline.supplement == candidate.supplement
+        # Compact votes are links inside card text (#331), so card coverage above is what
+        # catches a moved vote; the keyboard comparison remains for any rendered keyboard.
         and [chunk.reply_markup for chunk in baseline.chunks] == [chunk.reply_markup for chunk in candidate.chunks]
         and candidate.synthesis is not None and len(candidate.synthesis) == 1
     )

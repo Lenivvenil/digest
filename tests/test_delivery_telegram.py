@@ -292,6 +292,96 @@ def _make_top(
     )
 
 
+_MDV2_RESERVED = frozenset("_*[]()~`>#+-=|{}.!")
+_GAP = "\u00a0" * 3
+
+
+def _parse_markdownv2(text: str) -> tuple[str, list[tuple[str, int, int, str | None]]]:
+    """Strict reader of the MarkdownV2 subset the compact edition uses.
+
+    Bold, italic, underline and inline links; raises where Telegram would refuse to
+    parse entities: a bad or dangling escape, an unescaped reserved character, an
+    unclosed, empty or crossing entity, or an unescaped backslash in a link address.
+    Returns the plain text and its entities as (kind, start, end, url).
+    """
+    plain: list[str] = []
+    entities: list[tuple[str, int, int, str | None]] = []
+    stack: list[tuple[str, int]] = []
+    link: tuple[int, int] | None = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            if index + 1 == len(text) or not 1 <= ord(text[index + 1]) <= 126:
+                raise ValueError(f"bad escape at {index}")
+            plain.append(text[index + 1])
+            index += 2
+        elif char in "*_":
+            marker = "__" if text.startswith("__", index) else char
+            if stack and stack[-1][0] == marker and not (link and len(stack) <= link[1]):
+                _, start = stack.pop()
+                if start == len(plain):
+                    raise ValueError(f"empty entity at {index}")
+                entities.append(({"*": "bold", "_": "italic", "__": "underline"}[marker], start, len(plain), None))
+            elif any(open_marker == marker for open_marker, _ in stack):
+                raise ValueError(f"crossing entity at {index}")
+            else:
+                stack.append((marker, len(plain)))
+            index += len(marker)
+        elif char == "[" and link is None:
+            link = (len(plain), len(stack))
+            index += 1
+        elif char == "]" and link is not None:
+            if len(stack) != link[1] or not text.startswith("(", index + 1) or link[0] == len(plain):
+                raise ValueError(f"malformed link at {index}")
+            cursor, url = index + 2, []
+            while cursor < len(text) and text[cursor] != ")":
+                if text[cursor] == "\\":
+                    if text[cursor + 1:cursor + 2] not in (")", "\\"):
+                        raise ValueError(f"bad link address escape at {cursor}")
+                    cursor += 1
+                url.append(text[cursor])
+                cursor += 1
+            if cursor == len(text):
+                raise ValueError(f"unterminated link address at {index}")
+            entities.append(("link", link[0], len(plain), "".join(url)))
+            link, index = None, cursor + 1
+        elif char in _MDV2_RESERVED:
+            raise ValueError(f"unescaped {char!r} at {index}")
+        else:
+            plain.append(char)
+            index += 1
+    if stack or link is not None:
+        raise ValueError("unclosed entity")
+    return "".join(plain), entities
+
+
+def _parse_messages(texts: list[str]) -> tuple[str, list[tuple[str, int, int, str | None]], list[int]]:
+    """Parse each message on its own, as Telegram does, and join plain text and entities."""
+    plain, entities, starts = "", [], []
+    for text in texts:
+        part, found = _parse_markdownv2(text)
+        starts.append(len(plain))
+        entities.extend((kind, start + len(plain), end + len(plain), url) for kind, start, end, url in found)
+        plain += part
+    assert (plain, entities) == _parse_markdownv2("".join(texts))
+    return plain, entities, starts
+
+
+def _card_plain(card: Any, good: str = "👍 Useful", bad: str = "👎 Not useful") -> str:
+    return f"{card.title}\n{card.category} · {card.source}\n{card.summary}\n{good}{_GAP}{bad}"
+
+
+def test_strict_markdownv2_reader_refuses_what_telegram_refuses() -> None:
+    assert _parse_markdownv2(r"*[a\.b](https://x.test/\)\\)*") == (
+        "a.b", [("link", 0, 3, "https://x.test/)\\"), ("bold", 0, 3, None)],
+    )
+    for invalid in ["a.b", "*open", "**", "[a](b", "[a] (b)", "[a](b\\c)", "*_x*_", "tail\\", "[](b)", "*[a*](b)",
+                    "[a](b)c)", "\\é"]:
+        with pytest.raises(ValueError):
+            _parse_markdownv2(invalid)
+
+
 @pytest.mark.asyncio
 class TestSendArticleCards:
     @pytest.fixture(autouse=True)
@@ -535,12 +625,12 @@ class TestSendCompactIssue:
         config.telegram.bot_username = "example_digest_bot"
         return config
 
-    async def test_lossless_shared_and_spanning_chunks_with_indexed_votes(
+    async def test_lossless_cards_keep_title_and_vote_links_in_their_messages(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 240)
-        long_url = "https://example.com/" + "path_" * 24 + "?a=1&b=2"
+        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 800)
+        long_url = "https://example.com/" + "path_(x)" * 12 + "?a=1&b=2"
         top = [
             _make_top(title="One", link="https://a.test/1", summary="First.", source="A"),
             _make_top(title="Two", link="https://a.test/2", summary="Second.", source="B"),
@@ -565,37 +655,26 @@ class TestSendCompactIssue:
             result = await send_compact_issue(top, config, notice=notice, before_send=callback)
 
         texts = [json.loads(call.request.content)["text"] for call in route.calls]
-        assert all((len(text) - len(text.rstrip("\\"))) % 2 == 0 for text in texts)
-        recovered = "".join(re.sub(r"\\(.)", r"\1", text) for text in texts)
-        expected = "\n\n".join(
-            f"{index}. {article.title}\n{article.summary}\n{article.source}\n{article.link}"
-            for index, article in enumerate(top, 1)
-        )
-        assert recovered == expected + "\n\n" + notice + "\n" + (
-            "Tap a vote button, then Start to send it. Processed on the next digest run; private owner chat only."
-        )
-        assert all(len(text.encode("utf-16-le")) // 2 <= 240 for text in texts)
-        assert sum(escape_markdownv2(long_url) in text for text in texts) == 1
+        assert texts == [chunk.text for chunk in chunks]
+        assert all("reply_markup" not in json.loads(call.request.content) for call in route.calls)
+        plain, entities, starts = _parse_messages(texts)
+        expected = "\n\n".join(_card_plain(article) for article in top)
+        assert plain == expected + "\n\n" + notice + "\nAfter voting, press Start; the vote counts in the next edition."
+        assert all(len(text.encode("utf-16-le")) // 2 <= 800 for text in texts)
         assert ranges[0].covering_chunks == ranges[1].covering_chunks == (0,)
         assert len(ranges[2].covering_chunks) > 1
-        for index, (article, article_range) in enumerate(zip(top, ranges, strict=True), 1):
-            rows = [
-                (chunk_index, row)
-                for chunk_index, chunk in enumerate(chunks)
-                if chunk.reply_markup
-                for row in chunk.reply_markup["inline_keyboard"]
-                if row[0]["text"] == f"{index}👍"
-            ]
+        titles = [entity for entity in entities if entity[0] == "link" and "?start=vote_" not in str(entity[3])]
+        assert [(plain[start:end], url) for _, start, end, url in titles] == [(item.title, item.link) for item in top]
+        for article, article_range, title in zip(top, ranges, titles, strict=True):
             full_hash = article_hash(article.title, article.link)
-            assert rows == [
-                (
-                    article_range.covering_chunks[-1],
-                    [
-                        {"text": f"{index}👍", "url": f"https://t.me/example_digest_bot?start=vote_g_{full_hash}"},
-                        {"text": f"{index}👎", "url": f"https://t.me/example_digest_bot?start=vote_b_{full_hash}"},
-                    ],
-                )
+            votes = [entity for entity in entities if str(entity[3]).endswith(full_hash)]
+            assert [(plain[start:end], url) for _, start, end, url in votes] == [
+                ("👍 Useful", f"https://t.me/example_digest_bot?start=vote_g_{full_hash}"),
+                ("👎 Not useful", f"https://t.me/example_digest_bot?start=vote_b_{full_hash}"),
             ]
+            message = lambda offset: max(i for i, first in enumerate(starts) if first <= offset)  # noqa: E731
+            assert message(title[1]) == article_range.covering_chunks[0]
+            assert message(votes[0][1]) == message(votes[1][1]) == article_range.covering_chunks[-1]
         assert result.complete and result.outcome == "sent"
         assert (result.attempted, result.sent, result.failed) == (3, 3, 0)
         assert result.total_chunks == result.attempted_chunks == result.confirmed_chunks == len(texts)
@@ -604,6 +683,34 @@ class TestSendCompactIssue:
             article_hash(article.title, article.link): article.source for article in top
         }
         callback.assert_called_once_with()
+
+    async def test_failed_second_message_credits_only_whole_cards_of_the_first(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 900)
+        top = [
+            _make_top(title=f"Card {index}", link=f"https://a.test/{index}", summary="s" * 150, source=f"S{index}")
+            for index in range(5)
+        ]
+        chunks, ranges = _render_compact_issue(top, self.config(), "")
+        assert len(chunks) > 2 and all(len(item.covering_chunks) == 1 for item in ranges)
+        first = {item.full_hash for item in ranges if item.covering_chunks == (0,)}
+        assert 1 < len(first) < len(top)
+        for index, chunk in enumerate(chunks):
+            plain, entities = _parse_markdownv2(chunk.text)
+            titles = [plain[start:end] for kind, start, end, url in entities if kind == "bold"]
+            in_chunk = [item.full_hash for item in ranges if item.covering_chunks == (index,)]
+            assert titles == [f"Card {number}" for number, item in enumerate(ranges) if item.full_hash in in_chunk]
+            assert sum("?start=vote_" in str(url) for *_, url in entities) == 2 * len(in_chunk)
+        with respx.mock:
+            route = respx.post(re.compile(r"api\.telegram\.org")).mock(
+                side_effect=[httpx.Response(200, json={"ok": True}), httpx.Response(400, json={"ok": False})],
+            )
+            result = await send_compact_issue(top, self.config())
+        assert route.call_count == result.attempted_chunks == 2 and result.confirmed_chunks == 1
+        assert result.outcome == "failed" and not result.complete
+        assert result.delivered_hashes == first
 
     @pytest.mark.parametrize(
         "second_response,outcome",
@@ -621,10 +728,10 @@ class TestSendCompactIssue:
         second_response: httpx.Response | Exception,
         outcome: str,
     ) -> None:
-        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 200)
+        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 600)
         top = [
             _make_top(title="First", link="https://a.test/1", summary="Accepted", source="A"),
-            _make_top(title="Spanning", link="https://a.test/2", summary="x" * 800, source="B"),
+            _make_top(title="Spanning", link="https://a.test/2", summary="x" * 1200, source="B"),
             _make_top(title="Unattempted", link="https://a.test/3", summary="Later", source="C"),
         ]
         callback = Mock()
@@ -651,10 +758,10 @@ class TestSendCompactIssue:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 200)
+        monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", 600)
         top = [_make_top(title="Article", link="https://a.test/1", summary="Complete", source="A")]
         config = self.config()
-        notice = "n" * 300
+        notice = "n" * 700
         chunks, ranges = _render_compact_issue(top, config, notice)
         assert ranges[0].covering_chunks[-1] < len(chunks) - 1
         with respx.mock:
@@ -1005,3 +1112,111 @@ def test_compact_static_feedback_follows_presentation_target_even_with_canonical
     rendered = "".join(chunk.text for chunk in publication.chunks)
     assert expected in rendered and escape_markdownv2(card.summary) in rendered
     assert publication.articles[0].covering_chunks == (0,)
+
+
+@pytest.mark.parametrize("limit", [3800, 1000])
+def test_edition_of_six_cards_comparison_supplement_and_closing_puts_two_votes_under_each_card(
+    monkeypatch: pytest.MonkeyPatch, limit: int,
+) -> None:
+    from digest.presentation.telegram import SupplementPlacement, SynthesisPlacement, render_compact_publication
+
+    monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", limit)
+    config = _make_config()
+    config.telegram.bot_username = "example_digest_bot"
+    config.radar = SimpleNamespace(language="ru")
+    config.translation = SimpleNamespace(enabled=False)
+    cards = [
+        _make_top(title=f"Main {index}", link=f"https://example.com/{index}", summary=f"Prose {index}. " * 20,
+                  source=f"Source {index}", category="Tech")
+        for index in range(6)
+    ]
+    cards.append(_make_top(title="Closing", link="https://example.com/closing", summary="Kind prose.",
+                           source="Closing source", category="World"))
+    synthesis = SynthesisPlacement("Сопоставление выбранных материалов\nSource 0: claim.\nhttps://example.com/0", 6)
+    supplement = SupplementPlacement("fragment", "Ирритатор: дополнительные свидетельства (2).", 6)
+    notice = "Автоматический перевод; точность смысла независимо не проверена."
+    rendered = render_compact_publication(cards, config, notice, supplement, synthesis=synthesis)
+
+    assert all(chunk.reply_markup is None for chunk in rendered.chunks)
+    plain, entities, starts = _parse_messages([chunk.text for chunk in rendered.chunks])
+    assert plain == "\n\n".join([
+        *(_card_plain(card, "👍 Полезно", "👎 Мимо") for card in cards[:6]),
+        synthesis.text, supplement.text, _card_plain(cards[6], "👍 Полезно", "👎 Мимо"),
+        notice + "\nПосле оценки нажмите Start, и голос учтётся в следующем выпуске.",
+    ])
+    titles = [start for kind, start, _, _ in entities if kind == "bold"]
+    assert [plain[start:end] for kind, start, end, _ in entities if kind == "bold"] == [card.title for card in cards]
+    votes = [(start, url) for kind, start, _, url in entities if kind == "link" and "?start=vote_" in str(url)]
+    assert len(votes) == 2 * len(cards)
+    for index, (card, article) in enumerate(zip(cards, rendered.articles, strict=True)):
+        assert article.full_hash == article_hash(card.title, card.link)
+        following = titles[index + 1] if index + 1 < len(titles) else len(plain)
+        own = [url for start, url in votes if titles[index] < start < following]
+        assert own == [f"https://t.me/example_digest_bot?start=vote_{kind}_{article.full_hash}" for kind in "gb"]
+        message = max(i for i, first in enumerate(starts) if first <= titles[index])
+        assert article.covering_chunks == (message,)
+    for text in (synthesis.text, supplement.text):
+        start = plain.index(text)
+        assert not [entity for entity in entities if start <= entity[1] < start + len(text)]
+    assert rendered.synthesis is not None and len(rendered.synthesis) == 1
+    assert rendered.supplement is not None and len(rendered.supplement.covering_chunks) == 1
+    if limit == 1000:
+        assert len(rendered.chunks) > 2
+
+
+_SPECIAL = r"_*[]()~`>#+-=|{}.!\ "
+
+
+@pytest.mark.parametrize("limit", [3800, 600])
+@pytest.mark.parametrize("username", ["example_digest_bot", ""])
+def test_every_card_field_with_markdown_specials_parses_in_every_message(
+    monkeypatch: pytest.MonkeyPatch, limit: int, username: str,
+) -> None:
+    """A markup error costs the whole compact edition: there is no plain-text resend."""
+    from digest.presentation.telegram import SupplementPlacement, SynthesisPlacement, render_compact_publication
+
+    monkeypatch.setattr("digest.presentation.telegram._SPLIT_LIMIT", limit)
+    config = _make_config()
+    config.telegram.bot_username = username
+    url = "https://example.com/a_(b)/*c*/[d]/e\\f?g=1&h=(i)~`>#+-=|{}.!"
+    cards = [
+        _make_top(title=f"Title {_SPECIAL}🚀", link=url, source=f"Source {_SPECIAL}", category=f"Cat {_SPECIAL}",
+                  summary=(f"Body {_SPECIAL} https://example.com/x_(y)\\z " * 8) + "\n\nCredit: https://l.test/(v3)"),
+        _make_top(title="", link="https://example.com/untitled_(1)", summary=f"No title {_SPECIAL}"),
+        _make_top(title=f"Relative {_SPECIAL}", link=f"/news/{_SPECIAL}", summary="Unusual address."),
+        _make_top(title=f"Bare {_SPECIAL}", link="", summary="", source="", category=""),
+    ]
+    rendered = render_compact_publication(
+        cards, config, f"Notice {_SPECIAL}",
+        SupplementPlacement("fragment", f"Supplement {_SPECIAL} https://s.test/(a)_b", 4),
+        synthesis=SynthesisPlacement(f"Comparison {_SPECIAL}", 1),
+    )
+    for chunk in rendered.chunks:
+        _parse_markdownv2(chunk.text)
+        assert len(chunk.text.encode("utf-16-le")) // 2 <= limit
+    plain, entities, _ = _parse_messages([chunk.text for chunk in rendered.chunks])
+    links = [(plain[start:end], target) for kind, start, end, target in entities if kind == "link"]
+    titles = [link for link in links if "?start=vote_" not in str(link[1])]
+    assert titles == [(cards[0].title, url), (cards[1].link, cards[1].link)]
+    assert f"*{cards[2].title}*" not in plain and f"{cards[2].title}\n{cards[2].link}\n" in plain
+    for card in cards:
+        assert card.summary in plain and (card.title or card.link) in plain
+    assert f"{cards[0].category} · {cards[0].source}" in plain
+    assert "Credit: https://l.test/(v3)" in plain and f"Comparison {_SPECIAL}" in plain
+    votes = [target for _, target in links if "?start=vote_" in str(target)]
+    assert len(votes) == (2 * len(cards) if username else 0)
+    if not username:
+        assert all(f"[{item.full_hash}]" in plain for item in rendered.articles)
+    if limit == 600:
+        assert len(rendered.articles[0].covering_chunks) > 1
+
+
+def test_card_heading_that_cannot_fit_one_message_fails_before_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    from digest.presentation.telegram import render_compact_publication
+
+    config = _make_config()
+    config.telegram.bot_username = "example_digest_bot"
+    with pytest.raises(ValueError, match="URL exceeds"):
+        render_compact_publication([_make_top(title="t" * 3700)], config, "")
+    with pytest.raises(ValueError, match="neither a title nor a link"):
+        render_compact_publication([_make_top(title=" ", link="")], config, "")

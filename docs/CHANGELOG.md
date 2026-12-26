@@ -3,6 +3,23 @@
 ## [Unreleased] — Reliability rehabilitation
 
 ### Changed
+- Render compact cards as MarkdownV2 blocks with their votes inside the text: a bold
+  title linking to the article, an italic "category · source" line, the plain body, and
+  a last line with "👍 Полезно" and "👎 Мимо" links (English "👍 Useful", "👎 Not useful")
+  that carry the same full vote token as the former buttons. Card numbers and the
+  compact `reply_markup` keyboard are removed; without a bot username the `/vote`
+  fallback stays. Messages break only between cards, and only a card longer than one
+  message is cut inside its body, title first and votes last, so a partial delivery
+  credits only cards that fully arrived. The compact footer instruction is one line
+  under its own label; `cards` mode is unchanged. Ready editions frozen before rollout
+  keep their bytes, and an unaccepted native edition prepared before it is rejected at
+  import. Refs #331.
+- Space Groq routes around the title shortlist. When the review primary is on a
+  tight-TPM provider (Groq's free tier allows 8,000 tokens a minute), a shortlist
+  attempt on it leaves the 60 s not-before that the secondary already had, the review
+  primary waits for it, and the deadline gate reserves that wait even for a single
+  attempt. A Gemini primary behaves as before. This is the engine step before making
+  Groq the configured primary reviewer. Refs #338.
 - Add `--edition-phase held-report` and `--edition-phase resolve` for a prepared edition
   held after its claim. The report prints one JSON object from the saved records, with
   no network and no writes, and exits 0. Resolve records the operator's count of chunks
@@ -167,6 +184,16 @@
   prompt. Old unexecuted compact policies are held unchanged; unbound legacy
   contracts and existing publication artifacts remain intact. Offline structural
   checks do not establish live semantic usefulness or runtime deployment. Refs #77.
+
+### Added
+- Show in `/bubble`, per category, how many distinct items the review model saw on the
+  last seven UTC dates and how many of them were published, categories with nothing
+  published first. Items come from saved review packets that at least one model
+  answered; a repeated item counts once, a date with no answered packet is shown as a
+  gap, an unreadable packet is skipped and counted. The reply also lists the sources
+  with the highest and lowest published/seen ratios, the share of the three
+  most-included sources, and the shown categories with no votes. When the reply would
+  pass Telegram's 4096-character limit, publishing categories are dropped first. Refs #326.
 
 ### Fixed
 - Carry eligible retained counterevidence fragments through exact accepted native

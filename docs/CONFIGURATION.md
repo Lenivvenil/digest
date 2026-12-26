@@ -249,9 +249,10 @@ directory, then sync that runtime archive to Obsidian. API acceptance does not m
 a person read the edition.
 
 `telegram.delivery_mode: compact` assembles selected articles into one logical edition,
-using necessary chunks without cutting selected text or source URLs. Indexed vote
-buttons retain article identity; translation and model-attribution notices appear
-once per issue. The ordinary managed path requires [prepare, persist, claim and send](OPERATIONS.md#persist-claim-and-send).
+using necessary chunks without cutting selected text or source URLs. Each card is a
+marked-up block that ends with its own 👍/👎 vote links, which retain article identity;
+a card and its votes always share a message. Translation and model-attribution notices
+appear once per issue. The ordinary managed path requires [prepare, persist, claim and send](OPERATIONS.md#persist-claim-and-send).
 Omitting delivery mode preserves legacy per-article cards; switching formatting alone
 does not supply the prepared publication protocol.
 

@@ -188,8 +188,9 @@ async def test_full_vote_identities_survive_frozen_send_and_source_inclusion(tmp
     assert result.article_source_map == expected
     assert result.delivered_hashes == set(expected)
     assert json.loads(route.calls[0].request.content) == data["payloads"][0]
-    rows = data["payloads"][0]["reply_markup"]["inline_keyboard"]
-    assert [row[0]["url"] for row in rows] == [f"https://t.me/mybot?start=vote_g_{identity}" for identity in expected]
+    assert "reply_markup" not in data["payloads"][0]
+    votes = re.findall(r"\(https://t\.me/mybot\?start=vote_g_([a-f0-9]{32})\)", data["payloads"][0]["text"])
+    assert votes == list(expected)
     stats = {source: SourceStats(source) for source in ("A", "B", "Wrong legacy source")}
     record_delivered_articles(
         stats,
@@ -1184,9 +1185,10 @@ async def test_admitted_synthesis_freezes_exact_preflight_and_sender_uses_no_sid
     manifest = json.loads(path.read_text())
     assert manifest["schema"] == 2 and "supplement" not in manifest and manifest["checkpoint_refs"] == {}
     assert manifest["payloads"] == [
-        {"chat_id": "123", "text": chunk.text, "parse_mode": "MarkdownV2", "disable_notification": False,
-         "reply_markup": chunk.reply_markup} for chunk in preflight.chunks
+        {"chat_id": "123", "text": chunk.text, "parse_mode": "MarkdownV2", "disable_notification": False}
+        for chunk in preflight.chunks
     ]
+    assert all(chunk.reply_markup is None for chunk in preflight.chunks)
     assert len(manifest["articles"]) == len(cards)
     monkeypatch.setattr(prepared_delivery, "render_compact_publication",
                         Mock(side_effect=AssertionError("No rerender")))
