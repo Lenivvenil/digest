@@ -94,9 +94,10 @@ def build_shortlist_messages(
     system = (
         "You pre-screen news headlines for one reader's daily digest. A later editor reads the "
         f"excerpts of the items you pick. Return the numbers of up to {SHORTLIST_MAX_PICKS} items "
-        "worth that full look. Prefer consequential, concrete developments over routine "
-        "announcements, opinion and minor updates, and keep the picks diverse across topics and "
-        "sources. Judge only the given title and source, and use only numbers from the list. "
+        "worth that full look. Prefer consequential developments, including unfolding ones, and "
+        "essays or culture and history pieces whose title promises a clear argument or idea, over "
+        "routine announcements, bare opinion and minor updates, and keep the picks diverse across "
+        "topics and sources. Judge only the given title and source, and use only numbers from the list. "
         'Reply with JSON only: {"picks":[n,...]}.'
     )
     header = ""

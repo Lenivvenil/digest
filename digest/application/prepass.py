@@ -129,8 +129,9 @@ def build_prepass_messages(batch: list[Candidate], config: Config) -> list[dict[
         "You pre-screen news items for one reader's daily digest. Each item has a title, a "
         "source and an excerpt. A later editor reviews the items you mark. Return the numbers "
         f"of at most {PREPASS_MAX_MARKS_PER_BATCH} items worth that review, or none. Prefer "
-        "consequential, concrete developments over routine announcements, opinion and minor "
-        "updates, and keep the marks diverse across topics and sources. Judge only the given "
+        "consequential developments, including unfolding ones, and essays or culture and history "
+        "pieces whose excerpt states a clear argument or idea, over routine announcements, bare "
+        "opinion and minor updates, and keep the marks diverse across topics and sources. Judge only the given "
         "text and use only numbers from the list. "
         'Reply with JSON only: {"picks":[n,...]}.'
     )
