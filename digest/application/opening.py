@@ -1,0 +1,51 @@
+"""Decide the edition's opening place from saved exposure; never fails preparation (#333)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+from digest.domain.editorial.attempts import ResolvedReview
+from digest.domain.editorial.opening import OpeningDecision, decide_opening
+
+logger = logging.getLogger(__name__)
+
+
+def choose_opening(
+    result: ResolvedReview,
+    capacity: int,
+    cache_dir: str | Path,
+    *,
+    exclude_ids: frozenset[str] = frozenset(),
+    now: datetime | None = None,
+) -> OpeningDecision:
+    """Rank this edition's selections by the last seven days' published counts per category."""
+    try:
+        if result.outcome != "selected":
+            return OpeningDecision("no_overflow")
+        categories = {item.evidence_id: item.category for item in result.report.evidence.items}
+        selections = [
+            (selection.evidence_id, categories[selection.evidence_id])
+            for selection in result.selections
+            if selection.evidence_id not in exclude_ids and selection.evidence_id in categories
+        ]
+        if len(selections) <= capacity:
+            return OpeningDecision("no_overflow")
+        from digest.application.review_exposure import load_review_exposure
+
+        exposure = load_review_exposure(cache_dir, now=now or datetime.now(timezone.utc))
+        counts = None if exposure.published is None else exposure.category_counts()
+        return decide_opening(selections, counts, capacity)
+    except Exception as exc:  # An optional reorder must never block the edition.
+        logger.warning("Opening place unavailable: %s", type(exc).__name__)
+        return OpeningDecision("unavailable")
+
+
+def log_opening(decision: OpeningDecision) -> None:
+    logger.info(
+        "Opening place: %s%s",
+        decision.outcome,
+        f"; {decision.category} replaces {decision.displaced_category}" if decision.outcome == "filled"
+        else (f"; {decision.category} already on the main cards" if decision.category else ""),
+    )

@@ -88,6 +88,7 @@ class ReviewedCandidates:
     result: ResolvedReview
     cards: list[ArticleSummary]
     fresh_review: bool = False
+    opening: str | None = None  # Overflow selection promoted to the opening place (#333).
 
     @property
     def report(self) -> BlindReviewReport:
@@ -334,14 +335,19 @@ async def _review_candidates(
                 logging.getLogger(__name__).warning(
                     "Optional closing capture unavailable; main review remains accepted."
                 )
+    from digest.application.opening import choose_opening, log_opening
+
+    opening = choose_opening(result, config.review.max_selections, cache_dir)
+    log_opening(opening)
     cards = primary_cards(
         result,
         articles,
         config.radar.language,
         max_cards=config.review.max_selections,
         include_attribution=config.telegram.delivery_mode != "compact",
+        promote=opening.promote,
     )
-    return ReviewedCandidates(work, result, cards, fresh_review)
+    return ReviewedCandidates(work, result, cards, fresh_review, opening.promote)
 
 
 def _save_prepared_fetch_stats(
@@ -365,6 +371,7 @@ def _preparation_closing(
     articles: dict[str, list[Article]],
     config: Config,
     cache_dir: str,
+    promote: str | None = None,
 ) -> tuple[list[ArticleSummary], ClosingDecision | None]:
     from digest.application.review_request import eligible_ids
     from digest.closing import ClosingDecision, load_closing
@@ -395,6 +402,7 @@ def _preparation_closing(
             max_cards=config.review.max_selections,
             include_attribution=False,
             exclude_ids=frozenset({decision.provenance.evidence_id}),
+            promote=promote,
         )
         if not main_cards:
             return cards, ClosingDecision("unavailable", "closing_would_empty_main_selection")
@@ -560,7 +568,10 @@ def _snapshot(
         if work.report is not None
         else None
     )
-    cards, closing = _preparation_closing(work.cards, result, collected.articles, config, ".cache")
+    cards, closing = _preparation_closing(
+        work.cards, result, collected.articles, config, ".cache",
+        work.opening if isinstance(work, ReviewedCandidates) else None,
+    )
     summaries = work.summaries if isinstance(work, CategoryAnalysis) else []
     trends = work.trends if isinstance(work, CategoryAnalysis) else None
     combined = combined_summary(

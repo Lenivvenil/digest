@@ -540,6 +540,21 @@ votes; effective source allocation still uses the latest valid vote per exact to
 The lifecycle section and command transport are unchanged. See the
 [report ownership amendment](decisions/0021-catalog-feedback-boundaries.md#source-inclusion-report-window--132-2026-10-12).
 
+### Opening place
+
+A candidate-review edition keeps one opening place for the category the reader saw
+least. It uses the same seven-day seen and published counts as the section above.
+Only when the review selected more valid items than `review.max_selections`, the best
+overflow selection from the category with the fewest published cards (on a tie, the
+category shown more often; within a category, the review's order) replaces the last
+main card, and only when its category has strictly fewer published cards than every
+category already on the main cards. Otherwise the cards are unchanged: no item outside
+the review's own selections is used, no field is added to the model request, and at
+most one card moves. An unreadable delivery record or any error leaves the cards as
+they were. Preparation logs one `Opening place:` line, `filled` with the two
+categories, `held` with the category already present, `no_overflow`, `counts_unknown`
+or `unavailable`. The native route is not affected.
+
 ## Source discovery
 
 For the explicit provider-free generation seam, see [native discovery prefill](NATIVE_DISCOVERY.md).
