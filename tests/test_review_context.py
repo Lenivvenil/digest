@@ -86,6 +86,25 @@ def _pre_127(system: str) -> str:
 
 
 # Card-text reason rules from #327/#328; reverted only to rebuild historical prompt bytes.
+# Current text first, its #328 predecessor second; applied before the #327 replacements.
+PRE_328_REPLACEMENTS = (
+    ("First identify what the supplied text carries. Admissible: an event, including one still unfolding, when "
+     "the excerpt says what happened (no resolution or good outcome is needed for a main card); an analysis or "
+     "essay whose excerpt states a clear argument, finding or explanation; a culture or history piece whose "
+     "excerpt states an idea, not only a topic; a usable resource. Then judge its relevance to the reader. "
+     "A bare question, or an invitation to a webinar, conference or other event, is inadmissible unless "
+     "the text itself carries one of the above. ",
+     "First identify substantive supplied information: a concrete development, finding, explanation or usable "
+     "resource; then judge its relevance to the reader. A relevant question or promised discussion alone is "
+     "insufficient. An invitation to register for or attend an upcoming webinar, conference or other event is a "
+     "promised discussion, not news, unless the supplied text itself reports a development, finding or decision. "),
+    ("Keep a quantitative claim's comparator, value, unit, statistic and conditions together, preferably as a "
+     "short literal quotation, or omit the whole claim. ",
+     "When using a quantitative claim, retain its comparator, value, unit, statistic or percentile, "
+     "and material conditions together. Prefer a short literal measurement quotation within the reason. "
+     "If it cannot fit faithfully, omit the whole quantitative claim rather than dropping its qualifiers. "),
+)
+
 PRE_327_REPLACEMENTS = (
     ("Excerpts are incomplete. Each selection reason is the published card text, not a justification: in one or two "
      "sentences of your own, say what the excerpt reports and who reports it, in the third person, not the title "
@@ -113,7 +132,7 @@ PRE_327_REPLACEMENTS = (
 
 
 def _pre_327(system: str) -> str:
-    for current, previous in PRE_327_REPLACEMENTS:
+    for current, previous in PRE_328_REPLACEMENTS + PRE_327_REPLACEMENTS:
         closing_rule = current.startswith(("Closing contract", "Choose it only", "and cannot"))
         if closing_rule and "Closing contract" not in system:
             continue
@@ -238,10 +257,12 @@ def test_prompt_preserves_fidelity_uncertainty_and_capacity_boundaries() -> None
     assert "do not infer that the full article" in system["content"]
     assert "Missing configured context is not negative evidence" in system["content"]
     assert "do not impose category quotas" in system["content"]
-    assert "First identify substantive supplied information" in system["content"]
-    assert "A relevant question or promised discussion alone is insufficient" in system["content"]
+    assert "First identify what the supplied text carries" in system["content"]
+    assert "no resolution or good outcome is needed for a main card" in system["content"]
+    assert "an analysis or essay whose excerpt states a clear argument, finding or explanation" in system["content"]
+    assert "a culture or history piece whose excerpt states an idea, not only a topic" in system["content"]
     assert "Concrete future announcements remain eligible" in system["content"]
-    assert "A relevant question or promised discussion alone is insufficient. An invitation to register" in (
+    assert "A bare question, or an invitation to a webinar, conference or other event, is inadmissible" in (
         system["content"]
     )
     assert "takes effect later; distinguish attributed claims and plans" in system["content"]
@@ -275,9 +296,8 @@ def test_shared_reason_qualifiers_change_only_the_exact_instruction(
     assert len(REASON_QUALIFIERS) == len(REASON_QUALIFIERS.encode()) == 287
     assert system.count(REASON_QUALIFIERS) == 1
     quantitative = (
-        "When using a quantitative claim, retain its comparator, value, unit, statistic or percentile, "
-        "and material conditions together. Prefer a short literal measurement quotation within the reason. "
-        "If it cannot fit faithfully, omit the whole quantitative claim rather than dropping its qualifiers. "
+        "Keep a quantitative claim's comparator, value, unit, statistic and conditions together, preferably as a "
+        "short literal quotation, or omit the whole claim. "
     )
     assert (
         "A matching quote does not substantiate other claims in the reason. " + REASON_QUALIFIERS + quantitative
