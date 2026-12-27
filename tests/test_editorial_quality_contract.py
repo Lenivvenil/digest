@@ -126,8 +126,8 @@ def test_typography_alignment_does_not_collapse_or_reinterpret(quote: str) -> No
 def test_measurement_contract_and_numeric_validator_limits_are_explicit() -> None:
     config = fixture_config()
     prompt = build_review_messages(build_evidence_bundle(fixture_articles(), config.review), config.review, "en")[0]
-    assert "comparator, value, unit, statistic or percentile" in prompt["content"]
-    assert "omit the whole quantitative claim" in prompt["content"]
+    assert "comparator, value, unit, statistic and conditions together" in prompt["content"]
+    assert "or omit the whole claim" in prompt["content"]
     assert PROMPT_VERSION == "presentation-translation-v3"
     assert "Do not add alternative magnitude labels" in SYSTEM
     # The observed class of semantic error still passes digit equality: this is not a truth checker.
