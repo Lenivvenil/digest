@@ -368,3 +368,16 @@ def test_prepass_config_loads_and_validates(tmp_path: Path) -> None:
 def test_prepass_config_rejects_invalid_settings(tmp_path: Path, value: str) -> None:
     with pytest.raises(ValueError, match="review.prepass"):
         _load(tmp_path, f"review: {{prepass: {value}}}\n")
+
+
+def test_both_pre_screens_admit_essays_culture_and_unfolding_events() -> None:
+    from digest.application.shortlist import build_shortlist_messages
+
+    config, progress = _progress()
+    config.review.shortlist = ShortlistConfig(enabled=True)
+    batch = shortlist_order(progress, NOW)[:3]
+    shortlist_system = build_shortlist_messages(batch, config)[0][0]["content"]
+    prepass_system = build_prepass_messages(batch, config)[0]["content"]
+    for system in (shortlist_system, prepass_system):
+        assert "including unfolding ones" in system and "essays or culture and history pieces" in system
+        assert "bare opinion" in system and "concrete developments" not in system
