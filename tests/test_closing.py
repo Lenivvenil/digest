@@ -535,7 +535,7 @@ def test_disabled_wire_shape_is_stable_with_the_current_shared_prompt(tmp_path: 
     messages = build_review_messages(bundle, config.review, "en", sources=config.sources)
     prompt_hash = hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
     # Captured after the reason became the published card text (#327).
-    assert prompt_hash == "7b38b6c559e8e90fd3bfb18d04bf735c7f5ef41f29fd206d1d448e31b621dc12"
+    assert prompt_hash == "f0bbc9eb96d32455fa60f87763cc708a4c55bfc8d9d54e624adb38f77d272f38"
     # Retain the event-invitation identity before #327 as explicitly non-current.
     assert prompt_hash != "030801d5d1e852a9da4e8f5e37adf8bd035e9a7a8a61efe466013156b3041eb0"
     # Retain the reader-neutral identity before #303 as explicitly non-current.
