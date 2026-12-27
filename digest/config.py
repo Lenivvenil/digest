@@ -127,7 +127,7 @@ class PrepassConfig:
     """Default-off excerpt pre-pass over unseen work before the packet is planned (#338)."""
 
     max_batches: int = 0  # 0 keeps today's packet; each batch offers one packet-size slice.
-    max_tokens: int = 120000  # Run cap on the pre-pass's own model usage, prompt plus completion.
+    max_tokens: int = 60000  # Run cap on the pre-pass's own model usage, prompt plus completion.
 
 
 @dataclass
@@ -795,7 +795,7 @@ def _load_prepass(section: Any) -> PrepassConfig:
     if set(section) - {"max_batches", "max_tokens"}:
         raise ValueError("Unknown review.prepass setting.")
     values: dict[str, int] = {}
-    for key, (default, low, high) in {"max_batches": (0, 0, 20), "max_tokens": (120000, 7000, 190000)}.items():
+    for key, (default, low, high) in {"max_batches": (0, 0, 20), "max_tokens": (60000, 7000, 120000)}.items():
         value = section.get(key, default)
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"review.prepass.{key} must be an integer between {low} and {high}.")

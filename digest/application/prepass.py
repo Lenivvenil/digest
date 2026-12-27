@@ -27,6 +27,7 @@ from digest.application import review as review_execution
 from digest.application.shortlist import (
     MAX_TITLE_CHARS,
     SHORTLIST_DEADLINE_RESERVE_SECONDS,
+    SHORTLIST_REQUEST_TIMEOUT_SECONDS,
     SPACED_PROVIDERS,
     _response_format,
     parse_picks,
@@ -50,6 +51,8 @@ PREPASS_MAX_MARKS_PER_BATCH = 5
 PREPASS_DEADLINE_RESERVE_SECONDS = (
     SHORTLIST_DEADLINE_RESERVE_SECONDS + PREPASS_SPACING_SECONDS + PREPASS_REQUEST_TIMEOUT_SECONDS
 )
+# With the title shortlist on, it runs after the pre-pass: its wait and its own timeout.
+PREPASS_SHORTLIST_RESERVE_SECONDS = PREPASS_SPACING_SECONDS + SHORTLIST_REQUEST_TIMEOUT_SECONDS
 # Token estimate for a batch before any batch has reported usage.
 PREPASS_FIRST_BATCH_TOKEN_ESTIMATE = 7000
 
@@ -92,14 +95,18 @@ def _budget_claimed() -> bool:
         return True
 
 
+def _reading_brief(config: Config) -> bool:
+    """The reading brief bounds the review by its own, shorter deadline; the pre-pass stays out."""
+    return bool(getattr(getattr(config, "reading_brief", None), "enabled", False))
+
+
 def prepass_window(progress: CandidateProgress, config: Config, now: datetime | None = None) -> list[Candidate]:
     """The unseen candidates the configured batches would offer, in planner order.
 
-    Empty when the pre-pass is off, would not be needed, or must not run, so a caller can
-    keep the title shortlist on the rest of the queue without changing today's packet.
+    Empty when the pre-pass is off, would not be needed, or must not run.
     """
     settings = config.review.prepass
-    if settings.max_batches == 0 or _budget_claimed():
+    if settings.max_batches == 0 or _reading_brief(config) or _budget_claimed():
         return []
     candidates = shortlist_order(progress, utc_instant(now))
     size = config.review.max_evidence_articles
@@ -175,6 +182,8 @@ async def _run_prepass(
     settings = config.review.prepass
     if settings.max_batches == 0:
         return PrepassResult("disabled")
+    if _reading_brief(config):
+        return PrepassResult("reading_brief")
     if _budget_claimed():
         return PrepassResult("budget_claimed")
     window = prepass_window(progress, config, now)
@@ -196,12 +205,15 @@ async def _run_prepass(
     batches: list[PrepassBatch] = []
     used = 0
     estimate = PREPASS_FIRST_BATCH_TOKEN_ESTIMATE
+    reserve = PREPASS_DEADLINE_RESERVE_SECONDS + (
+        PREPASS_SHORTLIST_RESERVE_SECONDS if config.review.shortlist.enabled else 0.0
+    )
     stop = ""
     for number, start in enumerate(range(0, len(window), size), start=1):
         batch = window[start:start + size]
         wait = max(0.0, state.route_not_before.get(route, 0.0) - _monotonic()) if spaced else 0.0
         slack = review_execution.managed_deadline_slack(config)
-        if slack is not None and slack - wait < PREPASS_DEADLINE_RESERVE_SECONDS:
+        if slack is not None and slack - wait < reserve:
             stop = "deadline"
             break
         if used + estimate > settings.max_tokens:
@@ -229,13 +241,19 @@ async def _run_prepass(
             )
             picks = parse_picks(text, len(batch), usage.get("finish_reason"))[:PREPASS_MAX_MARKS_PER_BATCH]
         except Exception as exc:
-            if state.request_limit is not None and state.requests_attempted == before:
-                state.request_limit -= 1  # Nothing was dispatched; give the attempt back.
+            if state.requests_attempted == before:
+                if state.request_limit is not None:
+                    state.request_limit -= 1  # Nothing was dispatched; give the attempt back.
+            else:
+                used += estimate  # A dispatched request spent tokens even without usable usage.
             logger.warning(
                 "Excerpt pre-pass batch %d: failed (%s); %d offered, route %s/%s",
                 number, type(exc).__name__, len(batch), model.provider, model.model,
             )
             batches.append(PrepassBatch(number, "failed", len(batch)))
+            if state.unavailable_until.get(route, 0.0) > time.monotonic():
+                stop = "cooldown"  # The route rests; more batches would only lengthen it.
+                break
             continue
         finally:
             if spaced and state.requests_attempted > before:
@@ -243,8 +261,9 @@ async def _run_prepass(
                     state.route_not_before.get(route, 0.0), _monotonic() + PREPASS_SPACING_SECONDS,
                 )
         tokens = _tokens(usage)
-        used += tokens
-        estimate = max(tokens, 1)
+        if tokens:
+            estimate = tokens
+        used += tokens or estimate
         marks = [batch[pick - 1].identity for pick in picks]
         preferred.update(marks)
         covered.update(candidate.identity for candidate in batch)

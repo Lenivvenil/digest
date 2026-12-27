@@ -259,13 +259,14 @@ async def _shortlisted_inputs(
 ) -> tuple[MergedCandidates | None, frozenset[str]]:
     """Merge early and run the optional title shortlist and excerpt pre-pass only for a new packet.
 
-    The shortlist (#324) offers the titles of the queue beyond the pre-pass window; the
-    pre-pass (#338) offers the excerpts inside it. Both only add preferred identities.
+    The pre-pass (#338) reads the excerpts at the front of the queue first; the shortlist
+    (#324) then offers the titles of everything the pre-pass did not read. Both only add
+    preferred identities.
     """
     if not config.review.shortlist.enabled and config.review.prepass.max_batches == 0:
         return None, frozenset()
     from digest.adapters.storage.native import block_pending
-    from digest.application.prepass import prepass_window, run_prepass
+    from digest.application.prepass import run_prepass
     from digest.application.shortlist import ShortlistResult, run_shortlist
 
     block_pending(Path(cache_dir))
@@ -273,9 +274,22 @@ async def _shortlisted_inputs(
     if merged.report is not None:
         return merged, frozenset()
     log = logging.getLogger(__name__)
-    window = frozenset(item.identity for item in prepass_window(pool.progress, config))
+    covered: frozenset[str] = frozenset()
+    prepass_marks: frozenset[str] = frozenset()
+    if config.review.prepass.max_batches:
+        prepass = await run_prepass(pool.progress, config, execution=execution)
+        log.info(
+            "Excerpt pre-pass: %s; %d batches tried, %d items read, %d marked, %d tokens, route %s",
+            prepass.outcome,
+            len(prepass.batches),
+            len(prepass.covered),
+            len(prepass.preferred),
+            prepass.tokens,
+            f"{prepass.provider}/{prepass.model}" if prepass.provider else "none",
+        )
+        covered, prepass_marks = prepass.covered, prepass.preferred
     result = (
-        await run_shortlist(pool.progress, config, execution=execution, exclude=window)
+        await run_shortlist(pool.progress, config, execution=execution, exclude=covered)
         if config.review.shortlist.enabled else ShortlistResult("disabled")
     )
     if config.review.shortlist.enabled:
@@ -288,20 +302,7 @@ async def _shortlisted_inputs(
             f"{result.provider}/{result.model}" if result.provider else "none",
             result.usage or "none",
         )
-    preferred = result.preferred
-    if config.review.prepass.max_batches:
-        prepass = await run_prepass(pool.progress, config, execution=execution)
-        log.info(
-            "Excerpt pre-pass: %s; %d batches tried, %d items read, %d marked, %d tokens, route %s",
-            prepass.outcome,
-            len(prepass.batches),
-            len(prepass.covered),
-            len(prepass.preferred),
-            prepass.tokens,
-            f"{prepass.provider}/{prepass.model}" if prepass.provider else "none",
-        )
-        preferred = preferred | prepass.preferred
-    return merged, preferred
+    return merged, prepass_marks | result.preferred
 
 
 async def _review_candidates(

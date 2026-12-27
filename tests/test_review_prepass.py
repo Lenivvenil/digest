@@ -58,14 +58,14 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     clock = _Clock(100.0)
     for module in (prepass_module, shortlist_module, review_module):
         monkeypatch.setattr(module, "_monotonic", clock.monotonic)
-    monkeypatch.setattr(prepass_module, "_sleep", clock.sleep)
-    monkeypatch.setattr(review_module, "_sleep", clock.sleep)
+    for module in (prepass_module, shortlist_module, review_module):
+        monkeypatch.setattr(module, "_sleep", clock.sleep)
     return clock
 
 
 def test_off_by_default_and_window_empty() -> None:
     config, progress = _progress(batches=0)
-    assert config.review.prepass == PrepassConfig(0, 120000)
+    assert config.review.prepass == PrepassConfig(0, 60000)
     assert prepass_window(progress, config, NOW) == []
 
 
@@ -199,15 +199,15 @@ async def test_groq_route_keeps_a_token_minute_between_shortlist_batches_and_rev
     provider = _Provider([_picks(1), _picks(1), _picks(2), "review"])
 
     async def day() -> Any:
-        window = frozenset(item.identity for item in prepass_window(progress, config, NOW))
-        await run_shortlist(progress, config, execution=execution, now=NOW, exclude=window)
-        await run_prepass(progress, config, execution=execution, now=NOW)
+        prepass = await run_prepass(progress, config, execution=execution, now=NOW)
+        await run_shortlist(progress, config, execution=execution, now=NOW, exclude=prepass.covered)
         return await run_primary_review(fixture_articles(), config, execution=execution)
 
     await _with_provider(provider, day())
     groq = config.review.primary.model
     assert [model for model, _ in provider.calls] == [groq] * 4
-    assert clock.slept == [60.0, PREPASS_SPACING_SECONDS, PREPASS_SPACING_SECONDS]
+    # Batch 1 starts at once; batch 2 and the shortlist wait out the pre-pass spacing, the review the shortlist's.
+    assert clock.slept == [PREPASS_SPACING_SECONDS, PREPASS_SPACING_SECONDS, 60.0]
 
 
 @pytest.mark.asyncio
@@ -238,13 +238,92 @@ async def test_preparation_merges_both_preferences_and_logs_the_prepass(
     pool = CandidatePool(progress, CollectionInventory(), {})
     order = shortlist_order(progress, now)
     size = config.review.max_evidence_articles
-    provider = _Provider([_picks(1), _picks(size)])
+    provider = _Provider([_picks(size), _picks(1)])  # Pre-pass first, then the shortlist.
     with caplog.at_level(logging.INFO, logger="digest.application.preparation"):
         merged, preferred = await _with_provider(
             provider, _shortlisted_inputs(pool, config, config, {}, str(tmp_path), ModelExecution()))
     assert merged is not None and preferred == frozenset({order[size].identity, order[size - 1].identity})
     line = next(record.getMessage() for record in caplog.records if "Excerpt pre-pass" in record.getMessage())
     assert f"ok; 1 batches tried, {size} items read, 1 marked, 940 tokens" in line
+
+
+@pytest.mark.asyncio
+async def test_preparation_with_zero_batches_runs_the_shortlist_as_before(tmp_path: Path) -> None:
+    from digest.application.preparation import CandidatePool, _shortlisted_inputs
+    from digest.radar.collector import CollectionInventory
+
+    now = datetime.now(UTC)
+    config, articles = _spread(CATEGORIES, per_category=12, published=now)
+    config.review.shortlist = ShortlistConfig(enabled=True)
+    progress = merge_candidates(CandidateProgress(), articles, config, {}, now=now)
+    order = shortlist_order(progress, now)
+    alone = _Provider([_picks(1)])
+    baseline = await _with_provider(
+        alone, run_shortlist(deepcopy(progress), config, execution=ModelExecution(), now=now))
+    pool = CandidatePool(progress, CollectionInventory(), {})
+    provider = _Provider([_picks(1)])
+    with patch("digest.application.prepass.run_prepass", side_effect=AssertionError("no prepass")):
+        _, preferred = await _with_provider(
+            provider, _shortlisted_inputs(pool, config, config, {}, str(tmp_path), ModelExecution()))
+    assert preferred == baseline.preferred == frozenset({order[0].identity})
+    assert provider.calls[0][1]["messages"] == alone.calls[0][1]["messages"]
+
+
+@pytest.mark.asyncio
+async def test_reading_brief_keeps_the_prepass_out() -> None:
+    config, progress = _progress(batches=2)
+    config.reading_brief = replace(config.reading_brief, enabled=True)
+    provider = _Provider([])
+    result = await _with_provider(provider, run_prepass(progress, config, execution=ModelExecution(), now=NOW))
+    assert result.outcome == "reading_brief" and provider.calls == []
+    assert prepass_window(progress, config, NOW) == []
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limited_batch_stops_the_prepass() -> None:
+    config, progress = _progress(batches=3)
+    request = httpx.Request("POST", "https://provider.example/prepass")
+    limited = httpx.HTTPStatusError("slow down", request=request, response=httpx.Response(
+        429, request=request, headers={"retry-after": "600"}))
+    provider = _Provider([_picks(1), limited])
+    result = await _with_provider(provider, run_prepass(progress, config, execution=ModelExecution(), now=NOW))
+    assert len(provider.calls) == 2 and result.outcome == "partial_cooldown"
+
+
+class _NoUsage(_Provider):
+    async def __call__(self, client: Any, used: Any, messages: list[dict[str, str]], *args: Any, **kwargs: Any) -> Any:
+        await super().__call__(client, used, messages, *args, **kwargs)
+        return _picks(1), {"finish_reason": "stop"}
+
+
+@pytest.mark.asyncio
+async def test_missing_usage_and_failed_answers_are_charged_at_the_estimate() -> None:
+    config, progress = _progress(batches=3)
+    config.review.prepass = PrepassConfig(max_batches=3, max_tokens=15000)
+    provider = _NoUsage([_picks(1), _picks(1), _picks(1)])
+    result = await _with_provider(provider, run_prepass(progress, config, execution=ModelExecution(), now=NOW))
+    assert len(provider.calls) == 2 and result.tokens == 14000 and result.outcome == "partial_token_budget"
+    broken = _Provider(["{not json", "{not json", "{not json"])
+    failed = await _with_provider(broken, run_prepass(progress, config, execution=ModelExecution(), now=NOW))
+    assert len(broken.calls) == 2 and failed.tokens == 14000 and failed.outcome == "stopped_token_budget"
+
+
+@pytest.mark.asyncio
+async def test_an_undispatched_batch_gives_its_request_back() -> None:
+    config, progress = _progress(batches=2)
+    execution = ModelExecution()
+    provider = _Provider([])
+
+    async def run() -> tuple[int | None, Any]:
+        set_request_limit(config, execution, 3)
+        state = execution.request_state(config.llm)
+        route = (config.review.primary.provider, config.review.primary.model)
+        state.unavailable_until[route] = float("inf")
+        result = await run_prepass(progress, config, execution=execution, now=NOW)
+        return request_budget_remaining(config, execution), result
+
+    remaining, result = await _with_provider(provider, run())
+    assert provider.calls == [] and remaining == 3 and result.outcome in {"failed", "stopped_cooldown"}
 
 
 @pytest.mark.asyncio
@@ -281,7 +360,7 @@ def _load(tmp_path: Path, review: str) -> Config:
 
 def test_prepass_config_loads_and_validates(tmp_path: Path) -> None:
     assert _load(tmp_path, "").review.prepass == PrepassConfig()
-    assert _load(tmp_path, "review: {prepass: {max_batches: 3}}\n").review.prepass == PrepassConfig(3, 120000)
+    assert _load(tmp_path, "review: {prepass: {max_batches: 3}}\n").review.prepass == PrepassConfig(3, 60000)
 
 
 @pytest.mark.parametrize("value", ["[]", "{max_batches: 21}", "{max_batches: -1}", "{max_batches: true}",
