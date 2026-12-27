@@ -543,15 +543,17 @@ The lifecycle section and command transport are unchanged. See the
 ### Opening place
 
 A candidate-review edition keeps one opening place for the category the reader saw
-least. It uses the same seven-day seen and published counts as the section above.
-Only when the review selected more valid items than `review.max_selections`, the best
+least. It uses the same seen and published counts as the section above, over the
+seven UTC dates before today, so today's own packet does not count as shown. Only when the review selected more valid items than `review.max_selections`, the best
 overflow selection from the category with the fewest published cards (on a tie, the
 category shown more often; within a category, the review's order) replaces the last
 main card, and only when its category has strictly fewer published cards than every
 category already on the main cards. Otherwise the cards are unchanged: no item outside
 the review's own selections is used, no field is added to the model request, and at
-most one card moves. An unreadable delivery record or any error leaves the cards as
-they were. Preparation logs one `Opening place:` line, `filled` with the two
+most one card moves. When a closing story is taken from the main cards, the place is
+decided again over the remaining selections. An unreadable delivery record or packet,
+or any error, leaves the cards as they were. Preparation logs an `Opening place:` line
+(`Opening place after closing:` for the second decision), `filled` with the two
 categories, `held` with the category already present, `no_overflow`, `counts_unknown`
 or `unavailable`. The native route is not affected.
 

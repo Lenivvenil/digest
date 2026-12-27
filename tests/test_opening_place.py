@@ -116,18 +116,70 @@ def test_promote_respects_an_excluded_closing_card() -> None:
 # Application ---------------------------------------------------------------------------------------------------
 
 
-def _exposure(published: frozenset[str] | None) -> ReviewExposure:
+def _exposure(published: frozenset[str] | None, unreadable: int = 0) -> ReviewExposure:
     return ReviewExposure(window=(), items={}, published=published, reviewed_dates=frozenset(),
-                          unanswered_dates=frozenset())
+                          unanswered_dates=frozenset(), unreadable_packets=unreadable)
 
 
 def test_choose_opening_reads_exposure_and_promotes(monkeypatch: pytest.MonkeyPatch) -> None:
     result, ids = _result(SPEC)
     exposure = _exposure(frozenset())
     monkeypatch.setattr(ReviewExposure, "category_counts", lambda self: COUNTS)
-    monkeypatch.setattr("digest.application.review_exposure.load_review_exposure", lambda *_a, **_k: exposure)
+    seen: list[datetime] = []
+
+    def load(_cache: Any, *, now: datetime) -> ReviewExposure:
+        seen.append(now)
+        return exposure
+
+    monkeypatch.setattr("digest.application.review_exposure.load_review_exposure", load)
     decision = choose_opening(result, 3, "cache", now=NOW)
     assert decision == OpeningDecision("filled", ids[3], "History", "Engineering")
+    # The window ends yesterday, so today's own packet does not count as shown.
+    assert seen == [datetime(2026, 12, 27, 2, tzinfo=UTC)]
+
+
+def test_a_closer_taken_from_the_main_cards_is_decided_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, ids = _result(SPEC)
+    monkeypatch.setattr(ReviewExposure, "category_counts", lambda self: COUNTS)
+    monkeypatch.setattr("digest.application.review_exposure.load_review_exposure",
+                        lambda *_a, **_k: _exposure(frozenset()))
+    # Without the closer, History beats Engineering; once a2 leaves, History is a main card already.
+    assert choose_opening(result, 3, "cache", now=NOW).promote == ids[3]
+    after = choose_opening(result, 3, "cache", now=NOW, exclude_ids=frozenset({ids[1]}))
+    assert after == OpeningDecision("held", category="History")
+
+
+def test_preparation_closing_reuses_the_opening_over_the_remaining_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+    from digest.application.preparation import _preparation_closing
+
+    result, ids = _result(SPEC)
+    articles = _articles(SPEC)
+    occurrence = SimpleNamespace(source="Source", source_url="https://example.com/feed", category="AI")
+    closing = SimpleNamespace(provenance=SimpleNamespace(evidence_id=ids[1], occurrence=occurrence))
+    config = SimpleNamespace(
+        closing=SimpleNamespace(enabled=True, approved_sources=[SimpleNamespace(
+            name="Source", url="https://example.com/feed", category="AI")]),
+        sources=[], radar=SimpleNamespace(language="en"), review=SimpleNamespace(max_selections=3),
+    )
+    monkeypatch.setattr("digest.closing.load_closing", lambda *_a: closing)
+    monkeypatch.setattr("digest.application.review_request.eligible_ids", lambda *_a: {ids[1]})
+    calls: list[frozenset[str]] = []
+
+    def opening(_result: Any, capacity: int, _cache: Any, *, exclude_ids: frozenset[str] = frozenset()) -> Any:
+        calls.append(exclude_ids)
+        return OpeningDecision("filled", ids[4], "Culture", "History")
+
+    monkeypatch.setattr(opening_module, "choose_opening", opening)
+    cards, decision = _preparation_closing([], result, articles, config, "cache")  # type: ignore[arg-type]
+    assert decision is closing and calls == [frozenset({ids[1]})]
+    assert [card.title for card in cards] == ["a1", "e1", "c1"]
+
+
+def test_partly_unreadable_history_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, _ = _result(SPEC)
+    monkeypatch.setattr("digest.application.review_exposure.load_review_exposure",
+                        lambda *_a, **_k: _exposure(frozenset(), unreadable=1))
+    assert choose_opening(result, 3, "cache", now=NOW).outcome == "counts_unknown"
 
 
 def test_choose_opening_without_overflow_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,7 +214,8 @@ def test_log_lines_name_the_categories(caplog: pytest.LogCaptureFixture) -> None
     with caplog.at_level(logging.INFO, logger=opening_module.__name__):
         log_opening(OpeningDecision("filled", "x", "History", "Engineering"))
         log_opening(OpeningDecision("held", category="World"))
-        log_opening(OpeningDecision("no_overflow"))
+        log_opening(OpeningDecision("no_overflow"), "after closing")
     lines = [record.getMessage() for record in caplog.records]
     assert lines == ["Opening place: filled; History replaces Engineering",
-                     "Opening place: held; World already on the main cards", "Opening place: no_overflow"]
+                     "Opening place: held; World already on the main cards",
+                     "Opening place after closing: no_overflow"]

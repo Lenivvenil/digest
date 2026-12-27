@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from digest.domain.editorial.attempts import ResolvedReview
@@ -34,17 +34,22 @@ def choose_opening(
             return OpeningDecision("no_overflow")
         from digest.application.review_exposure import load_review_exposure
 
-        exposure = load_review_exposure(cache_dir, now=now or datetime.now(timezone.utc))
-        counts = None if exposure.published is None else exposure.category_counts()
+        # The seven days before today: today's own packet must not tilt the shown-more tie-break.
+        instant = (now or datetime.now(timezone.utc)) - timedelta(days=1)
+        exposure = load_review_exposure(cache_dir, now=instant)
+        if exposure.published is None or exposure.unreadable_packets:
+            return OpeningDecision("counts_unknown")
+        counts = exposure.category_counts()
         return decide_opening(selections, counts, capacity)
     except Exception as exc:  # An optional reorder must never block the edition.
         logger.warning("Opening place unavailable: %s", type(exc).__name__)
         return OpeningDecision("unavailable")
 
 
-def log_opening(decision: OpeningDecision) -> None:
+def log_opening(decision: OpeningDecision, stage: str = "") -> None:
     logger.info(
-        "Opening place: %s%s",
+        "Opening place%s: %s%s",
+        f" {stage}" if stage else "",
         decision.outcome,
         f"; {decision.category} replaces {decision.displaced_category}" if decision.outcome == "filled"
         else (f"; {decision.category} already on the main cards" if decision.category else ""),
