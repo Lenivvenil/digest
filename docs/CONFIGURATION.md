@@ -166,6 +166,40 @@ a review fallback on that route waits until 60 seconds after it finished. Any
 failure or invalid answer leaves today's packet unchanged. Unknown `review.shortlist`
 keys are rejected.
 
+#### Excerpt pre-pass
+
+The title shortlist judges headlines only. The optional excerpt pre-pass lets the
+model read the excerpts of more unseen items than one packet holds, before the
+packet is planned:
+
+```yaml
+review:
+  prepass:
+    max_batches: 0     # default; 0 to 20 packet-size batches
+    max_tokens: 120000 # cap on the pre-pass's own usage per run, 7000 to 190000
+```
+
+With `max_batches` above 0, preparation takes the first `max_batches` ×
+`max_evidence_articles` unseen eligible items in the planner's category-turn order
+and sends them in batches of `max_evidence_articles`, each item as title, source and
+an excerpt cut to `max_excerpt_chars`, with `review.editorial_context` as the reader's
+priorities. The model marks at most five numbers per batch. Marks become preferred
+items exactly like shortlist picks; the shortlist then offers only the titles beyond
+the pre-pass window. No disposition, status, checkpoint or accounting record is
+written, and only the final packet is frozen and reviewed.
+
+Every batch uses `review.primary` with a 25-second timeout, 2,048 output tokens for
+Gemini or 512 elsewhere, and no retry or fallback; a failed batch is skipped. On a
+tight-TPM provider (Groq) consecutive calls on the route stay 65 seconds apart, and
+the review primary waits out the last one. Before each batch the pre-pass stops when
+fewer than 320 seconds plus the translation timeout would remain before
+`PREPARATION_DEADLINE` after that wait, or when its token count plus the previous
+batch's usage (7,000 before the first) would exceed `max_tokens`. It runs only for a
+fresh packet, never on resume, and never while a persistent stage request allowance
+is active; a local request cap grows by each pre-pass attempt, so it does not spend
+the review's requests. Each batch logs one line with its size, marks, route and
+usage. Unknown `review.prepass` keys are rejected.
+
 ### Sources and categories
 
 Edit the runtime's `sources` list. The public example contains no private source list:

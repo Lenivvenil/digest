@@ -250,10 +250,15 @@ async def run_shortlist(
     *,
     execution: ModelExecution,
     now: datetime | None = None,
+    exclude: frozenset[str] = frozenset(),
 ) -> ShortlistResult:
-    """Return preferred identities for packet planning, or an empty result on any failure."""
+    """Return preferred identities for packet planning, or an empty result on any failure.
+
+    *exclude* holds identities whose excerpts the pre-pass offers (#338); the titles of
+    the rest of the queue are offered as before.
+    """
     try:
-        return await _run_shortlist(progress, config, execution=execution, now=now)
+        return await _run_shortlist(progress, config, execution=execution, now=now, exclude=exclude)
     except Exception as exc:  # Optional ordering must never fail preparation.
         logger.warning("Title shortlist unavailable: %s", type(exc).__name__)
         return ShortlistResult("failed")
@@ -265,10 +270,11 @@ async def _run_shortlist(
     *,
     execution: ModelExecution,
     now: datetime | None,
+    exclude: frozenset[str] = frozenset(),
 ) -> ShortlistResult:
     if not config.review.shortlist.enabled:
         return ShortlistResult("disabled")
-    candidates = shortlist_order(progress, utc_instant(now))
+    candidates = [item for item in shortlist_order(progress, utc_instant(now)) if item.identity not in exclude]
     if len(candidates) <= config.review.max_evidence_articles:
         return ShortlistResult("not_needed", offered=len(candidates))
     # Pacing, cooldowns and the request budget stay shared with the review and translation.
