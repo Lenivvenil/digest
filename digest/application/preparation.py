@@ -334,12 +334,17 @@ async def _review_candidates(
                 logging.getLogger(__name__).warning(
                     "Optional closing capture unavailable; main review remains accepted."
                 )
+    from digest.application.opening import choose_opening, log_opening
+
+    opening = choose_opening(result, config.review.max_selections, cache_dir)
+    log_opening(opening)
     cards = primary_cards(
         result,
         articles,
         config.radar.language,
         max_cards=config.review.max_selections,
         include_attribution=config.telegram.delivery_mode != "compact",
+        promote=opening.promote,
     )
     return ReviewedCandidates(work, result, cards, fresh_review)
 
@@ -388,13 +393,20 @@ def _preparation_closing(
             for binding in config.closing.approved_sources
         ):
             return cards, ClosingDecision("unavailable", "source_no_longer_eligible_for_closing")
+        from digest.application.opening import choose_opening, log_opening
+
+        closing_ids = frozenset({decision.provenance.evidence_id})
+        # The closer leaves the main list, so the opening is decided again over what remains (#333).
+        opening = choose_opening(result, config.review.max_selections, cache_dir, exclude_ids=closing_ids)
+        log_opening(opening, "after closing")
         main_cards = primary_cards(
             result,
             articles,
             config.radar.language,
             max_cards=config.review.max_selections,
             include_attribution=False,
-            exclude_ids=frozenset({decision.provenance.evidence_id}),
+            exclude_ids=closing_ids,
+            promote=opening.promote,
         )
         if not main_cards:
             return cards, ClosingDecision("unavailable", "closing_would_empty_main_selection")

@@ -32,8 +32,13 @@ def primary_notice(result: ResolvedReview, language: str) -> str:
 def primary_cards(
     result: ResolvedReview, articles_by_category: dict[str, list[Article]], language: str,
     *, include_attribution: bool = True, max_cards: int | None = None, exclude_ids: frozenset[str] = frozenset(),
+    promote: str | None = None,
 ) -> list[ArticleSummary]:
-    """Apply publication capacity in review order without trimming the saved review."""
+    """Apply publication capacity in review order without trimming the saved review.
+
+    *promote* is an overflow selection that takes the last place within capacity (#333);
+    an ID already within capacity, excluded or unknown changes nothing.
+    """
     if max_cards is not None and (type(max_cards) is not int or max_cards < 1):
         raise ValueError("Publication card limit must be a positive integer.")
     originals = ordered_unique_articles(articles_by_category)
@@ -42,7 +47,12 @@ def primary_cards(
     label = primary_notice(result, language)
     cards = []
     selections = [selection for selection in result.selections if selection.evidence_id not in exclude_ids]
-    for selection in selections[:max_cards]:
+    shown = selections[:max_cards]
+    if max_cards is not None and promote is not None and promote not in {item.evidence_id for item in shown}:
+        overflow = [item for item in selections[max_cards:] if item.evidence_id == promote]
+        if overflow and shown:
+            shown = shown[:-1] + overflow[:1]
+    for selection in shown:
         article = originals[selection.evidence_id]
         summary = f"{label}: {selection.reason}" if include_attribution else selection.reason
         cards.append(ArticleSummary(article.title, article.link, article.source, article.category, summary))
