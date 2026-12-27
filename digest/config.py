@@ -122,6 +122,14 @@ class ShortlistConfig:
     payload_budget_chars: int = 13000  # Weighted message size; non-ASCII characters count double.
 
 
+@dataclass(frozen=True)
+class PrepassConfig:
+    """Default-off excerpt pre-pass over unseen work before the packet is planned (#338)."""
+
+    max_batches: int = 0  # 0 keeps today's packet; each batch offers one packet-size slice.
+    max_tokens: int = 60000  # Run cap on the pre-pass's own model usage, prompt plus completion.
+
+
 @dataclass
 class ReviewConfig:
     enabled: bool = False
@@ -142,6 +150,7 @@ class ReviewConfig:
     review_led_only: bool = False
     editorial_context: str = ""  # Operator-owned relevance priorities, never source evidence.
     shortlist: ShortlistConfig = field(default_factory=ShortlistConfig)
+    prepass: PrepassConfig = field(default_factory=PrepassConfig)
 
 
 @dataclass(frozen=True)
@@ -773,8 +782,25 @@ def _load_review(data: dict[str, Any]) -> ReviewConfig:
     return ReviewConfig(
         enabled=enabled, primary=primary, secondary=secondary, tie_breaker=tie_breaker,
         disagreement_threshold=threshold, review_led_only=review_led_only,
-        editorial_context=editorial_context, shortlist=_load_shortlist(section.get("shortlist")), **values,
+        editorial_context=editorial_context, shortlist=_load_shortlist(section.get("shortlist")),
+        prepass=_load_prepass(section.get("prepass")), **values,
     )
+
+
+def _load_prepass(section: Any) -> PrepassConfig:
+    if section is None:
+        return PrepassConfig()
+    if not isinstance(section, dict):
+        raise ValueError("review.prepass must be a mapping.")
+    if set(section) - {"max_batches", "max_tokens"}:
+        raise ValueError("Unknown review.prepass setting.")
+    values: dict[str, int] = {}
+    for key, (default, low, high) in {"max_batches": (0, 0, 20), "max_tokens": (60000, 7000, 120000)}.items():
+        value = section.get(key, default)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"review.prepass.{key} must be an integer between {low} and {high}.")
+        values[key] = value
+    return PrepassConfig(**values)
 
 
 def _load_shortlist(section: Any) -> ShortlistConfig:

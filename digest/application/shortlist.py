@@ -10,6 +10,7 @@ today's packet; nothing here raises into preparation.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -55,6 +56,7 @@ _FINISHED = frozenset({"stop", "STOP", "end_turn"})
 
 # Injectable clock; tests replace it.
 _monotonic = time.monotonic
+_sleep = asyncio.sleep
 
 
 @dataclass(frozen=True)
@@ -250,10 +252,15 @@ async def run_shortlist(
     *,
     execution: ModelExecution,
     now: datetime | None = None,
+    exclude: frozenset[str] = frozenset(),
 ) -> ShortlistResult:
-    """Return preferred identities for packet planning, or an empty result on any failure."""
+    """Return preferred identities for packet planning, or an empty result on any failure.
+
+    *exclude* holds identities whose excerpts the pre-pass offers (#338); the titles of
+    the rest of the queue are offered as before.
+    """
     try:
-        return await _run_shortlist(progress, config, execution=execution, now=now)
+        return await _run_shortlist(progress, config, execution=execution, now=now, exclude=exclude)
     except Exception as exc:  # Optional ordering must never fail preparation.
         logger.warning("Title shortlist unavailable: %s", type(exc).__name__)
         return ShortlistResult("failed")
@@ -265,10 +272,11 @@ async def _run_shortlist(
     *,
     execution: ModelExecution,
     now: datetime | None,
+    exclude: frozenset[str] = frozenset(),
 ) -> ShortlistResult:
     if not config.review.shortlist.enabled:
         return ShortlistResult("disabled")
-    candidates = shortlist_order(progress, utc_instant(now))
+    candidates = [item for item in shortlist_order(progress, utc_instant(now)) if item.identity not in exclude]
     if len(candidates) <= config.review.max_evidence_articles:
         return ShortlistResult("not_needed", offered=len(candidates))
     # Pacing, cooldowns and the request budget stay shared with the review and translation.
@@ -289,6 +297,16 @@ async def _run_shortlist(
     ordered = [config.review.secondary] if secondary_first else [config.review.primary, config.review.secondary]
     routes = ordered[:attempts]
     for model in routes:
+        route = (model.provider, model.model)
+        # Only an earlier pre-pass batch leaves a not-before before the shortlist (#338).
+        wait = state.route_not_before.get(route, 0.0) - _monotonic()
+        if wait > 0:
+            slack = review_execution.managed_deadline_slack(call_config)
+            spacing = SECONDARY_ROUTE_SPACING_SECONDS if _spaced(route, secondary_route) else 0.0
+            if slack is not None and slack - wait < SHORTLIST_DEADLINE_RESERVE_SECONDS + spacing:
+                logger.info("Title shortlist %s/%s skipped: its route rests past the deadline", *route)
+                continue
+            await _sleep(wait)
         before = state.requests_attempted
         try:
             picks, usage = await _attempt(model, messages, call_config, shared, len(offered))
@@ -296,7 +314,6 @@ async def _run_shortlist(
             logger.warning("Title shortlist %s/%s failed: %s", model.provider, model.model, type(exc).__name__)
             picks, usage = [], None
         finally:
-            route = (model.provider, model.model)
             if _spaced(route, secondary_route) and state.requests_attempted > before:
                 state.route_not_before[route] = max(
                     state.route_not_before.get(route, 0.0), _monotonic() + SECONDARY_ROUTE_SPACING_SECONDS,
