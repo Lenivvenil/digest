@@ -306,7 +306,7 @@ async def test_real_validator_rejects_private_literal_before_any_socket(
 ) -> None:
     inputs = _prefill(session, [{**_proposal(), "url": "http://127.0.0.1/private"}])
     prepared = await application.prepare_and_reserve(session, native=inputs)
-    assert prepared.counts["invalid_feed"] == 1 and prepared.counts["prepared"] == 0
+    assert prepared.counts["invalid_suggestion"] == 1 and prepared.counts["prepared"] == 0
     assert load_pending(session.cache_dir, strict=True) == []
 
 
@@ -553,3 +553,11 @@ def test_noncanonical_input_clock_is_rejected_before_sidecar_writes(
         native.reserve_prefill(session, inputs, now=bad)
     after = {path: path.read_bytes() for path in Path(session.cache_dir).rglob("*") if path.is_file()}
     assert after == before
+
+
+def test_rejected_suggestions_are_an_ordinary_empty_result() -> None:
+    counts = application._empty_counts()
+    counts.update(suggested=3, invalid_suggestion=3)
+    assert application.DiscoveryResult("send", counts).exit_code == 0
+    counts["invalid_feed"] = 1  # A retained pending feed that stopped working still fails the job.
+    assert application.DiscoveryResult("send", counts).exit_code == 1
