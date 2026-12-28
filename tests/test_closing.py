@@ -555,7 +555,7 @@ def test_disabled_wire_shape_is_stable_with_the_current_shared_prompt(tmp_path: 
     assert "its reason is card text too" in rubric
     assert "The quote must support that basis" in rubric
     assert "routine administrative step alone is insufficient" in rubric
-    assert "An opened investigation, inquiry, review, complaint or legal proceeding is a process step" in rubric
+    assert "An opened investigation, inquiry, review, complaint, legal case or consultation is a process step" in rubric
     assert "Keep main cards in selections" in rubric and "outside the main agenda" in rubric
     assert "professional" not in rubric[rubric.index("Closing contract v2") :]
     assert "Wonder and community connection need not identify a beneficiary or measured result" in rubric
@@ -639,27 +639,28 @@ async def test_explicit_abstention_is_persisted_without_inventing_a_story(
 
 
 @pytest.mark.asyncio
-async def test_opened_investigation_stays_an_accurate_main_card_and_not_a_closer(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("title", "excerpt", "keyword", "reason"), [
+    ("Police open investigation into council housing repairs",
+     "Police said they had opened an investigation; no findings or outcome were reported.",
+     "investigation", "Police opened an investigation; the source reports no findings or outcome."),
+    # 24 Dec: an open public consultation was presented as community protection of waterways.
+    ("People can help shape how local waterways are protected",
+     "Two consultations are now open on plans to improve the water environment in each region.",
+     "consultations", "The agency says two consultations on regional water plans are now open."),
+])
+async def test_opened_process_step_stays_an_accurate_main_card_and_not_a_closer(
+    monkeypatch: pytest.MonkeyPatch, title: str, excerpt: str, keyword: str, reason: str,
 ) -> None:
-    """#127: a source that reports only an opened investigation is not a humane resolution."""
+    """#127: a source that reports only an opened process step is not a humane resolution."""
     execution = ModelExecution()
     config, articles = population()
-    articles["Society"][0] = Article(
-        "Police open investigation into council housing repairs",
-        "https://example.com/investigation",
-        "Police said they had opened an investigation; no findings or outcome were reported.",
-        "Community",
-        "Society",
-        NOW,
-    )
-    reason = "Police opened an investigation; the source reports no findings or outcome."
+    articles["Society"][0] = Article(title, "https://example.com/process-step", excerpt, "Community", "Society", NOW)
 
     def answer(role: object, messages: list[dict[str, str]], *args: object, **kwargs: object) -> tuple[str, dict]:
-        assert "An opened investigation, inquiry, review" in messages[0]["content"]
+        assert "investigation, inquiry, review, complaint, legal case or consultation" in messages[0]["content"]
         raw = json.loads(response(messages, {"schema_version": 2, "selection": None}))
         for selection in raw["selections"]:
-            if "investigation" in selection["quote"]:
+            if keyword in selection["quote"]:
                 selection["reason"] = reason
         return json.dumps(raw), {}
 
@@ -670,8 +671,8 @@ async def test_opened_investigation_stays_an_accurate_main_card_and_not_a_closer
     assert decide_closing(result, packet, config.closing, config.sources) == ClosingDecision(
         "unavailable", "no_suitable_item_in_packet"
     )
-    investigation = next(item for item in result.selections if "investigation" in item.quote)
-    assert investigation.reason == reason
+    step = next(item for item in result.selections if keyword in item.quote)
+    assert step.reason == reason
     # Offline evidence covers the contract path only; it cannot show a model declines the closer.
 
 
