@@ -186,6 +186,43 @@ def test_structural_contract_rejects_changed_numbers_urls_quotes_and_missing_ids
     )
 
 
+ORIGINAL_NAME = "NASA leaders discussed plans for a future Moon Base Mission Control."
+
+
+@pytest.mark.parametrize("translated", [
+    "Руководство NASA обсудило планы будущего «Центра управления полётами лунной базы».",
+    "NASA обсудило «Лунную базу» и её «Центр управления» в будущем.",
+])
+def test_translation_may_set_a_short_name_in_guillemets(translated: str) -> None:
+    raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
+    assert _parse(raw, {"a": ORIGINAL_NAME}, "ru")["a"] == translated
+
+
+@pytest.mark.parametrize("translated", [
+    'Руководство NASA обсудило "Центр управления полётами лунной базы".',  # Not guillemets.
+    "Руководство NASA обсудило «центр управления полётами».",  # Not a capitalized name.
+    "NASA обсудило «Мы построим базу, и она будет работать».",  # Clause punctuation.
+    "NASA обсудило «Центр управления полётами будущей обитаемой лунной базы».",  # Seven words.
+    "NASA обсудило «Базу 2030».",  # Digits.
+    "Глава NASA заявил: «Мы построим базу» на Луне.",  # Introduced as speech.
+    "«Мы построим базу» — заявил глава NASA.",  # Followed by a speech dash.
+])
+def test_translation_may_not_add_a_quotation_that_reads_as_invented_words(translated: str) -> None:
+    raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
+    with pytest.raises(ValueError, match="protected") as caught:
+        _parse(raw, {"a": ORIGINAL_NAME}, "ru")
+    assert "quotation" in caught.value.changed
+
+
+def test_source_quotation_stays_strict_when_a_name_is_added() -> None:
+    original = 'The agency called the plan "ambitious" for the Moon Base Mission Control.'
+    kept = "Агентство назвало план «ambitious» для «Центра управления лунной базой»."
+    dropped = "Агентство назвало план амбициозным для «Центра управления лунной базой»."
+    assert _parse(json.dumps({"translations": [{"id": "a", "text": kept}]}), {"a": original}, "ru")["a"] == kept
+    with pytest.raises(ValueError, match="protected"):
+        _parse(json.dumps({"translations": [{"id": "a", "text": dropped}]}), {"a": original}, "ru")
+
+
 BODY = "article:" + "a" * 32
 
 

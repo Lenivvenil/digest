@@ -128,7 +128,7 @@ def test_measurement_contract_and_numeric_validator_limits_are_explicit() -> Non
     prompt = build_review_messages(build_evidence_bundle(fixture_articles(), config.review), config.review, "en")[0]
     assert "comparator, value, unit, statistic and conditions together" in prompt["content"]
     assert "or omit the whole claim" in prompt["content"]
-    assert PROMPT_VERSION == "presentation-translation-v3"
+    assert PROMPT_VERSION == "presentation-translation-v4"
     assert "Do not add alternative magnitude labels" in SYSTEM
     # The observed class of semantic error still passes digit equality: this is not a truth checker.
     original = {"card": "Store reports sub‑2\u202fms read latency."}

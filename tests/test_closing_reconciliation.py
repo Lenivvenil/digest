@@ -321,7 +321,7 @@ async def test_explicit_six_details_yield_five_main_and_same_response_closing_in
     records = list(cache.glob("*.json"))
     assert len(records) == 1
     record = json.loads(records[0].read_text())
-    assert record["prompt_version"] == "presentation-translation-v3"
+    assert record["prompt_version"] == "presentation-translation-v4"
     assert record["schema_version"] == 2 and record["status"] == "translated"
     assert set(record["canonical"]) == {
         "category_digest",
