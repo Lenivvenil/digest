@@ -147,7 +147,7 @@ async def _generate_offers(
     """Generate within the remaining three-validation budget and existing routes."""
     from digest.adapters.storage.discovery import save_delivery
     from digest.adapters.storage.pending_sources import save_pending
-    from digest.discovery_feed import discover_feed_url
+    from digest.discovery_feed import FeedValidationError, discover_feed_url
     from digest.domain.catalog.exploration import select_exploration_area
     from digest.domain.catalog.proposals import PendingSource, proposal_binding
     from digest.llm import LLMRole, _resolve_routed_providers, complete
@@ -256,10 +256,15 @@ async def _generate_offers(
         validations += 1
         try:
             final_url = await discover_feed_url(url)
-        except Exception as exc:
+        except FeedValidationError as exc:
             # A suggestion that is not a working feed is an ordinary empty result, not a job failure.
             counts["invalid_suggestion"] += 1
             logger.warning("Suggested feed validation unavailable (%s)", type(exc).__name__)
+            continue
+        except Exception as exc:
+            # Anything else is a defect or an outage, and stays visible as a failed job.
+            counts["invalid_feed"] += 1
+            logger.warning("Suggested feed validation failed unexpectedly (%s)", type(exc).__name__)
             continue
         if final_url != url and final_url in seen:
             counts["duplicates"] += 1

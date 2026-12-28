@@ -561,3 +561,12 @@ def test_rejected_suggestions_are_an_ordinary_empty_result() -> None:
     assert application.DiscoveryResult("send", counts).exit_code == 0
     counts["invalid_feed"] = 1  # A retained pending feed that stopped working still fails the job.
     assert application.DiscoveryResult("send", counts).exit_code == 1
+
+
+async def test_unexpected_suggestion_error_still_fails_the_job(
+    session: application.DiscoverySession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inputs = _prefill(session, [_proposal()])
+    monkeypatch.setattr("digest.discovery_feed.discover_feed_url", AsyncMock(side_effect=RuntimeError("bug")))
+    prepared = await application.prepare_and_reserve(session, native=inputs)
+    assert prepared.counts["invalid_feed"] == 1 and prepared.counts["invalid_suggestion"] == 0

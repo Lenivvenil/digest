@@ -150,7 +150,7 @@ async def _site_page(missing_at: str) -> tuple[bytes, str] | None:
                 root, timeout=FEED_VALIDATION_SECONDS, max_bytes=MAX_FEED_BYTES,
                 max_redirects=MAX_FEED_REDIRECTS,
             )
-    except (TimeoutError, httpx.HTTPError, PublicFetchError, OSError, UnicodeError):
+    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, PublicFetchError, OSError, UnicodeError):
         return None
     media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if response.status_code != 200 or media_type not in _HTML_TYPES:
@@ -164,7 +164,9 @@ async def discover_feed_url(url: str) -> str:
     When the suggested URL is an HTML page, its first RSS/Atom ``<link rel="alternate">``
     is validated instead. When it answers 404 or 410, the site's home page is read for
     that link. There is no recursion: at most two extra public fetches, each under the
-    same safety, size and time limits, and the original error stands when nothing works.
+    same safety, size and 15-second limits, so a suggestion takes 45 seconds at most.
+    The original error stands when no link is found; a found link that fails raises
+    its own validation error.
     """
     try:
         return await validate_feed_url(url)
@@ -176,7 +178,14 @@ async def discover_feed_url(url: str) -> str:
         found = await _site_page(original.missing_at)
     else:
         raise original
-    link = feed_link(*found) if found is not None else None
+    link = None
+    if found is not None:
+        try:
+            # A large malformed page can take seconds to parse, so keep it off the event loop.
+            async with asyncio.timeout(FEED_VALIDATION_SECONDS):
+                link = await asyncio.to_thread(feed_link, *found)
+        except TimeoutError:
+            link = None
     if link is None or link == url:
         raise original
     return await validate_feed_url(link)
