@@ -192,6 +192,7 @@ ORIGINAL_NAME = "NASA leaders discussed plans for a future Moon Base Mission Con
 @pytest.mark.parametrize("translated", [
     "Руководство NASA обсудило планы будущего «Центра управления полётами лунной базы».",
     "NASA обсудило «Лунную базу» и её «Центр управления» в будущем.",
+    "«Лунная база» — проект NASA, его руководство обсудило будущий центр управления полётами.",
 ])
 def test_translation_may_set_a_short_name_in_guillemets(translated: str) -> None:
     raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
@@ -206,12 +207,24 @@ def test_translation_may_set_a_short_name_in_guillemets(translated: str) -> None
     "NASA обсудило «Базу 2030».",  # Digits.
     "Глава NASA заявил: «Мы построим базу» на Луне.",  # Introduced as speech.
     "«Мы построим базу» — заявил глава NASA.",  # Followed by a speech dash.
+    "«Мы построим базу» —сказал глава NASA.",  # Speech dash without a space.
+    "Глава NASA заявил «Мы вернёмся на Луну» и обсудил центр управления.",  # Verb of speech before.
 ])
 def test_translation_may_not_add_a_quotation_that_reads_as_invented_words(translated: str) -> None:
     raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
     with pytest.raises(ValueError, match="protected") as caught:
         _parse(raw, {"a": ORIGINAL_NAME}, "ru")
     assert "quotation" in caught.value.changed
+
+
+@pytest.mark.parametrize(("original", "translated"), [
+    ('NASA called it "Artemis" for Artemis.', '«Artemis» для "Artemis".'),  # Added copy in straight quotes.
+    ('He said "We will win" today.', "Он сказал «We will win» и «We will win»."),  # Source quote repeated.
+])
+def test_translation_may_not_repeat_or_restyle_a_source_quotation(original: str, translated: str) -> None:
+    raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
+    with pytest.raises(ValueError, match="protected"):
+        _parse(raw, {"a": original}, "ru")
 
 
 def test_source_quotation_stays_strict_when_a_name_is_added() -> None:

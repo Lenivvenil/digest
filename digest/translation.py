@@ -62,11 +62,14 @@ _LOWERCASE_LATIN_WORD = re.compile(r"(?<![\w-])[a-z]+(?:[-'][A-Za-z]+)*(?![\w-])
 _TITLE_LATIN_WORD = re.compile(r"(?<![\w-])[A-Z][a-z]+(?:[-'][A-Za-z]+)*(?![\w-])")
 _BARE_DOMAIN_OR_PATH = re.compile(r"(?<![\w@])[\w-]+(?:\.[\w-]+)+(?:/\S*)?")
 # A quotation the translation adds must be a capitalized name: no digits and no sentence or
-# clause punctuation. Direct speech, introduced by a colon or followed by a dash, is refused.
+# clause punctuation. Direct speech is refused: a colon or a verb of speech before it, or a
+# dash and a verb of speech after it. A plain dash after a name ("«X» — проект") is prose.
 _ADDED_NAME = re.compile(r"[A-ZА-ЯЁ][^.!?…,;:—–\d\n]*")
 _ADDED_NAME_MAX_WORDS = 6
-_SPEECH_BEFORE = re.compile(r":\s*$")
-_SPEECH_AFTER = re.compile(r"\s*,?\s*[—–-]\s")
+_SPEECH_VERB = (r"(?:сказал|заявил|отметил|добавил|написал|ответил|пояснил|сообщил|подчеркнул|"
+                r"признал|уточнил|объявил|пообещал|предупредил|говорит|пишет|считает|говорится)")
+_SPEECH_BEFORE = re.compile(r"(?::|(?<!\w)" + _SPEECH_VERB + r"\w*,?)\s*$", re.IGNORECASE)
+_SPEECH_AFTER = re.compile(r"\s*,?\s*[—–-]\s*" + _SPEECH_VERB, re.IGNORECASE)
 _SINGLE_QUOTE = re.compile(r"‘[^’\n]+’|(?<!\w)'[^'\n]+'(?!\w)")
 MAX_CACHE_BYTES = 2 * 1024 * 1024
 # Call-local HTTP statuses that admit the single opted-in extra completion: rate limiting
@@ -170,24 +173,27 @@ def _protected_changes(
     checks: dict[_ProtectedClass, bool] = {
         "url": Counter(_URL.findall(original)) == Counter(_URL.findall(translated)),
         "numeric_literal": numbers(original, source_language) == numbers(translated, target_language),
-        "quotation": not (old_quotes - new_quotes) and _added_quotes_are_names(translated, new_matches, added),
+        "quotation": not (old_quotes - new_quotes)
+        and _added_quotes_are_names(translated, new_matches, added, old_quotes),
     }
     return tuple(name for name in _PROTECTED_CLASSES if not checks[name])
 
 
-def _added_quotes_are_names(text: str, matches: list[re.Match[str]], added: Counter[str]) -> bool:
+def _added_quotes_are_names(text: str, matches: list[re.Match[str]], added: Counter[str], source: Counter[str]) -> bool:
     """Quotations the translation added may only set a short name in guillemets.
 
     Russian typography puts names of programmes, products and places in «», which the
     English text writes without quotes. An added quotation must look like such a name,
     so that a translator cannot invent a sentence and present it as someone's words.
+    A source quotation repeated by the translation counts as added and is refused, and
+    every occurrence of an added body must pass, since which copy was added is unknowable.
     """
-    remaining = Counter(added)
+    if any(source[body] for body in added):
+        return False
     for match in matches:
         body = _quote_body(match.group())
-        if remaining[body] <= 0:
+        if not added[body]:
             continue
-        remaining[body] -= 1
         if not (match.group().startswith("«") and _ADDED_NAME.fullmatch(body)
                 and len(body.split()) <= _ADDED_NAME_MAX_WORDS
                 and not _SPEECH_BEFORE.search(text[:match.start()])
