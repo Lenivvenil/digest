@@ -43,7 +43,7 @@ Require complete field-ID coverage, unchanged URLs, unchanged numeric values and
 recognized literal quotation/code spans with unchanged words, and a provider-reported
 normal completion. Target-locale typography is not a change: digit-group spaces, a
 space before a percent sign, a decimal comma and localized quotation delimiters keep
-the same value or wording. Adding or removing a quotation is still a change. These are
+the same value or wording. Removing a quotation is still a change; added ones follow the section on quotations a translation adds. These are
 structural checks. They do not prove preservation of every actor, condition, negation
 or qualification. The output identifies machine translation and its unverified
 semantic fidelity. Translation must never upgrade the verification status of a draft.
@@ -643,3 +643,15 @@ final record describes only the final attempt. Callers that do not opt in keep a
 single call. Repeating identical messages at temperature 0 can return the same
 unreadable answer; the extra then fails closed to the existing fallback.
 
+
+### Quotations a translation adds (#354, #360)
+
+Source quotations still survive with their words, and none may be removed. A
+quotation the translation adds is accepted unchanged when it sets a short
+capitalized name in «», as Russian typography does for programmes, products and
+places (#354). Any other added quotation that is not framed as speech, by a colon
+or a verb of speech before it or a dash and a verb of speech after it, has its
+marks removed before validation and the translated words are kept (#360): Russian
+also quotes ordinary terms, and without the marks nothing is presented as someone's
+words. An added quotation framed as speech, or one repeating a source quotation,
+still rejects the batch. Rejected text is still not retained.

@@ -199,22 +199,33 @@ def test_translation_may_set_a_short_name_in_guillemets(translated: str) -> None
     assert _parse(raw, {"a": ORIGINAL_NAME}, "ru")["a"] == translated
 
 
-@pytest.mark.parametrize("translated", [
-    'Руководство NASA обсудило "Центр управления полётами лунной базы".',  # Not guillemets.
-    "Руководство NASA обсудило «центр управления полётами».",  # Not a capitalized name.
-    "NASA обсудило «Мы построим базу, и она будет работать».",  # Clause punctuation.
-    "NASA обсудило «Центр управления полётами будущей обитаемой лунной базы».",  # Seven words.
-    "NASA обсудило «Базу 2030».",  # Digits.
-    "Глава NASA заявил: «Мы построим базу» на Луне.",  # Introduced as speech.
-    "«Мы построим базу» — заявил глава NASA.",  # Followed by a speech dash.
-    "«Мы построим базу» —сказал глава NASA.",  # Speech dash without a space.
-    "Глава NASA заявил «Мы вернёмся на Луну» и обсудил центр управления.",  # Verb of speech before.
+@pytest.mark.parametrize(("translated", "expected"), [
+    ('Руководство NASA обсудило "Центр управления полётами лунной базы".',  # Not guillemets.
+     "Руководство NASA обсудило Центр управления полётами лунной базы."),
+    ("Руководство NASA обсудило «центр управления полётами».",  # A term, not a capitalized name.
+     "Руководство NASA обсудило центр управления полётами."),
+    ("NASA обсудило «Центр управления полётами будущей обитаемой лунной базы».",  # Seven words.
+     "NASA обсудило Центр управления полётами будущей обитаемой лунной базы."),
+    ("NASA обсудило «Лунную базу» и подход «база как сервис».",  # A name kept, a term unquoted.
+     "NASA обсудило «Лунную базу» и подход база как сервис."),
 ])
-def test_translation_may_not_add_a_quotation_that_reads_as_invented_words(translated: str) -> None:
+def test_added_quotation_marks_around_a_term_are_removed(translated: str, expected: str) -> None:
+    raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
+    assert _parse(raw, {"a": ORIGINAL_NAME}, "ru")["a"] == expected
+
+
+@pytest.mark.parametrize(("translated", "changed"), [
+    ("Глава NASA заявил: «Мы построим базу» на Луне.", "quotation"),  # Introduced as speech.
+    ("«Мы построим базу» — заявил глава NASA.", "quotation"),  # Followed by a speech dash.
+    ("«Мы построим базу» —сказал глава NASA.", "quotation"),  # Speech dash without a space.
+    ("Глава NASA заявил «Мы вернёмся на Луну» и обсудил центр управления.", "quotation"),  # Verb before.
+    ("NASA обсудило «Базу 2030».", "numeric_literal"),  # Unquoted, the added number still fails.
+])
+def test_translation_may_not_add_a_quotation_framed_as_speech(translated: str, changed: str) -> None:
     raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
     with pytest.raises(ValueError, match="protected") as caught:
         _parse(raw, {"a": ORIGINAL_NAME}, "ru")
-    assert "quotation" in caught.value.changed
+    assert changed in caught.value.changed
 
 
 @pytest.mark.parametrize(("original", "translated"), [
