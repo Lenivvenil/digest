@@ -209,12 +209,22 @@ def _is_speech(text: str, match: re.Match[str]) -> bool:
     return bool(_SPEECH_BEFORE.search(text[:match.start()]) or _SPEECH_AFTER.match(text[match.end():]))
 
 
+def _strippable(text: str, match: re.Match[str]) -> bool:
+    """Only typographic quotes standing apart from words, with no quote marks inside."""
+    literal = match.group()
+    before = text[match.start() - 1] if match.start() else " "
+    after = text[match.end()] if match.end() < len(text) else " "
+    return (not literal.startswith("`") and not any(mark in literal[1:-1] for mark in '"“”«»`')
+            and not before.isalnum() and not after.isalnum())
+
+
 def _strip_added_quotes(original: str, translated: str) -> str:
     """Remove the marks of quotations the translation added that are neither names nor speech.
 
     Russian typography also quotes ordinary terms, which the English text leaves bare. Taking
     the marks off keeps the translated words and presents nothing as someone's words. A quote
-    framed as speech, or one repeating a source quotation, is left for validation to refuse.
+    framed as speech, one repeating a source quotation, a code span, a quote glued to a word
+    or one holding other quote marks is left for validation to refuse.
     """
     source = Counter(_quote_body(item) for item in _QUOTE.findall(original))
     added = Counter(_quote_body(match.group()) for match in _QUOTE.finditer(translated)) - source
@@ -224,7 +234,8 @@ def _strip_added_quotes(original: str, translated: str) -> str:
     end = 0
     for match in _QUOTE.finditer(translated):
         body = _quote_body(match.group())
-        if not added[body] or _is_name_quote(translated, match) or _is_speech(translated, match):
+        if (not added[body] or _is_name_quote(translated, match) or _is_speech(translated, match)
+                or not _strippable(translated, match)):
             continue
         pieces.append(translated[end:match.start()])
         pieces.append(body)

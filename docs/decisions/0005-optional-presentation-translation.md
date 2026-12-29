@@ -653,5 +653,6 @@ places (#354). Any other added quotation that is not framed as speech, by a colo
 or a verb of speech before it or a dash and a verb of speech after it, has its
 marks removed before validation and the translated words are kept (#360): Russian
 also quotes ordinary terms, and without the marks nothing is presented as someone's
-words. An added quotation framed as speech, or one repeating a source quotation,
-still rejects the batch. Rejected text is still not retained.
+words. An added quotation framed as speech, one repeating a source quotation, a code
+span, a quote glued to a word or one holding other quote marks still rejects the
+batch. Rejected text is still not retained.

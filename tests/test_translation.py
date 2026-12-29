@@ -220,6 +220,9 @@ def test_added_quotation_marks_around_a_term_are_removed(translated: str, expect
     ("«Мы построим базу» —сказал глава NASA.", "quotation"),  # Speech dash without a space.
     ("Глава NASA заявил «Мы вернёмся на Луну» и обсудил центр управления.", "quotation"),  # Verb before.
     ("NASA обсудило «Базу 2030».", "numeric_literal"),  # Unquoted, the added number still fails.
+    ("NASA обсудило это«термин»ключ.", "quotation"),  # Glued to words, not stripped.
+    ('NASA обсудило «термин "x» и "y" план.', "quotation"),  # Nested marks, not stripped.
+    ("NASA обсудило `центр управления`.", "quotation"),  # A code span, not stripped.
 ])
 def test_translation_may_not_add_a_quotation_framed_as_speech(translated: str, changed: str) -> None:
     raw = json.dumps({"translations": [{"id": "a", "text": translated}]})
