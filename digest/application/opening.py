@@ -54,3 +54,15 @@ def log_opening(decision: OpeningDecision, stage: str = "") -> None:
         f"; {decision.category} replaces {decision.displaced_category}" if decision.outcome == "filled"
         else (f"; {decision.category} already on the main cards" if decision.category else ""),
     )
+
+
+def record_opening_decision(decision: OpeningDecision, cache_dir: str | Path, *, now: datetime | None = None) -> None:
+    """Keep the date's final decision for /bubble; a failure only loses that line."""
+    try:
+        from digest.adapters.storage.opening_log import record_opening
+
+        day = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+        category = decision.category if decision.outcome in {"filled", "held"} else None
+        record_opening(cache_dir, day, decision.outcome, category)
+    except Exception as exc:  # Diagnostics must never block the edition.
+        logger.warning("Opening place record not saved: %s", type(exc).__name__)
