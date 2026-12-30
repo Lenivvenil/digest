@@ -307,3 +307,91 @@ async def test_invalid_content_encoding_has_a_technical_feed_error(mock_http: An
     ))
     with pytest.raises(FeedValidationError, match="invalid or incomplete content encoding"):
         await validate_feed_url("https://example.com/feed")
+
+
+HTML_WITH_FEED = (
+    b'<html><head><link rel="stylesheet" href="/s.css">'
+    b'<link rel="alternate" type="application/rss+xml" title="Blog" href="/blog/rss.xml"></head>'
+    b"<body>An article</body></html>"
+)
+HTML = {"content-type": "text/html; charset=utf-8"}
+
+
+async def test_html_suggestion_uses_the_page_feed_link(mock_http: Any) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/articles/one/":
+            return httpx.Response(200, content=HTML_WITH_FEED, headers=HTML)
+        assert request.url.path == "/blog/rss.xml"
+        return httpx.Response(200, content=RSS)
+
+    requests = mock_http(respond)
+    assert await discovery_feed.discover_feed_url("https://example.com/articles/one/") == (
+        "https://example.com/blog/rss.xml"
+    )
+    assert len(requests) == 2
+
+
+async def test_missing_suggestion_reads_the_site_home_page(mock_http: Any) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/us/articles/rss":
+            return httpx.Response(404)
+        if request.url.path == "/":
+            return httpx.Response(200, content=HTML_WITH_FEED, headers=HTML)
+        return httpx.Response(200, content=ATOM)
+
+    requests = mock_http(respond)
+    assert await discovery_feed.discover_feed_url("https://example.com/us/articles/rss") == (
+        "https://example.com/blog/rss.xml"
+    )
+    assert [request.url.path for request in requests] == ["/us/articles/rss", "/", "/blog/rss.xml"]
+
+
+@pytest.mark.parametrize(("status", "page"), [
+    (200, b"<html><head><title>No feed</title></head></html>"),  # HTML without a feed link.
+    (200, b'<html><link rel="alternate" type="text/html" href="/other"></html>'),  # Not a feed type.
+    (200, b'<html><link rel="alternate" type="application/rss+xml" href="javascript:alert(1)"></html>'),
+])
+async def test_html_without_a_usable_feed_link_keeps_the_original_error(
+    mock_http: Any, status: int, page: bytes,
+) -> None:
+    requests = mock_http(lambda _: httpx.Response(status, content=page, headers=HTML))
+    with pytest.raises(FeedValidationError, match="returned HTML"):
+        await discovery_feed.discover_feed_url("https://example.com/page")
+    assert len(requests) == 1
+
+
+async def test_missing_home_page_is_not_searched_again(mock_http: Any) -> None:
+    requests = mock_http(lambda _: httpx.Response(404))
+    with pytest.raises(FeedValidationError, match="not found"):
+        await discovery_feed.discover_feed_url("https://example.com/")
+    assert len(requests) == 1
+
+
+async def test_missing_suggestion_with_a_missing_home_page_keeps_the_original_error(mock_http: Any) -> None:
+    requests = mock_http(lambda _: httpx.Response(404, headers=HTML))
+    with pytest.raises(FeedValidationError, match="not found"):
+        await discovery_feed.discover_feed_url("https://example.com/feed")
+    assert len(requests) == 2
+
+
+async def test_feed_link_to_a_private_address_is_refused(mock_http: Any) -> None:
+    page = b'<html><link rel="alternate" type="application/atom+xml" href="http://127.0.0.1/feed"></html>'
+    requests = mock_http(lambda _: httpx.Response(200, content=page, headers=HTML))
+    with pytest.raises(FeedValidationError, match="safety"):
+        await discovery_feed.discover_feed_url("https://example.com/page")
+    assert len(requests) == 1
+
+
+async def test_a_page_that_links_to_itself_is_not_fetched_twice(mock_http: Any) -> None:
+    page = b'<html><link rel="alternate" type="application/rss+xml" href="https://example.com/page"></html>'
+    requests = mock_http(lambda _: httpx.Response(200, content=page, headers=HTML))
+    with pytest.raises(FeedValidationError, match="returned HTML"):
+        await discovery_feed.discover_feed_url("https://example.com/page")
+    assert len(requests) == 1
+
+
+def test_feed_link_resolves_relative_and_ignores_other_links() -> None:
+    page = (b'<link rel="alternate" type="text/html" href="/a">'
+            b'<LINK REL="Alternate" TYPE="application/atom+xml; charset=utf-8" HREF="feed.atom">')
+    assert discovery_feed.feed_link(page, "https://example.com/blog/post") == "https://example.com/blog/feed.atom"
+    assert discovery_feed.feed_link(b"<html></html>", "https://example.com/") is None
