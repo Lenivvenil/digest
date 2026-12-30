@@ -334,10 +334,11 @@ async def _review_candidates(
                 logging.getLogger(__name__).warning(
                     "Optional closing capture unavailable; main review remains accepted."
                 )
-    from digest.application.opening import choose_opening, log_opening
+    from digest.application.opening import choose_opening, log_opening, record_opening_decision
 
     opening = choose_opening(result, config.review.max_selections, cache_dir)
     log_opening(opening)
+    record_opening_decision(opening, cache_dir)
     cards = primary_cards(
         result,
         articles,
@@ -393,12 +394,13 @@ def _preparation_closing(
             for binding in config.closing.approved_sources
         ):
             return cards, ClosingDecision("unavailable", "source_no_longer_eligible_for_closing")
-        from digest.application.opening import choose_opening, log_opening
+        from digest.application.opening import choose_opening, log_opening, record_opening_decision
 
         closing_ids = frozenset({decision.provenance.evidence_id})
         # The closer leaves the main list, so the opening is decided again over what remains (#333).
         opening = choose_opening(result, config.review.max_selections, cache_dir, exclude_ids=closing_ids)
         log_opening(opening, "after closing")
+        record_opening_decision(opening, cache_dir)
         main_cards = primary_cards(
             result,
             articles,

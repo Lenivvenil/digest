@@ -466,6 +466,7 @@ The runtime must preserve saved work on failure and serialize writers sharing st
 | `.cache/source_stats.json`, `source_state.json`, `source_category_map.json` | Source observations, trial lifecycle and category read model. |
 | `.cache/pending_sources.json`, `discovery_delivery.json` | Saved proposals and separately bound discovery reservation/delivery history. |
 | `.cache/native_discovery/`, referenced `.cache/native/` records | Opt-in immutable discovery request/raw prefill, same-run reservation and exclusive consumption evidence; no changes to legacy identity schemas. |
+| `.cache/opening_log.json` | Optional per-date record of the opening place decision (outcome and category), the latest 14 UTC dates, read only by `/bubble` (#333). A write failure never blocks preparation; an absent or damaged file reads as no record. |
 | `.cache/compact_issue.json` | Legacy direct-compact reservation; unresolved legacy sending also blocks prepared publication. |
 | `digests/*.review.json`, `*.candidates.json` | Review and candidate-accounting evidence associated with archived output. The candidate summary's `deferred_by_category` counts eligible unseen and retry work left out by packet limits, as of that accounting; older sidecars lack it. |
 

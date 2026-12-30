@@ -23,6 +23,7 @@ def compute_bubble_report(
     *,
     now: datetime,
     exposure: ReviewExposure | None = None,
+    opening: dict[str, tuple[str, str | None]] | None = None,
     limit: int = REPORT_CHAR_LIMIT,
 ) -> str:
     """Build a single-screen filter bubble snapshot from cached data. No I/O.
@@ -61,6 +62,9 @@ def compute_bubble_report(
     if exposure is not None:
         fixed, trimmable, after = _exposure_lines(exposure)
         lines.extend(fixed)
+    if opening is not None:
+        after.append(_opening_line(opening, today))
+    if after:
         after.append("")
 
     tail: list[str] = []
@@ -157,6 +161,27 @@ def _exposure_lines(exposure: ReviewExposure) -> tuple[list[str], list[str], lis
         rest.append(f"Unreadable saved packets skipped: {exposure.unreadable_packets}")
     rest.extend(_ratio_lines(exposure))
     return head, trimmable, rest
+
+
+def _opening_line(opening: dict[str, tuple[str, str | None]], today: date) -> str:
+    """One line on the opening place over the same seven UTC dates (#333)."""
+    window = [today - timedelta(days=offset) for offset in range(6, -1, -1)]
+    taken: list[tuple[date, str, str | None]] = []
+    empty: list[str] = []
+    for day in window:
+        outcome, category = opening.get(day.isoformat(), ("no record", None))
+        if outcome in {"filled", "held"}:
+            taken.append((day, outcome, category))
+        else:
+            empty.append(f"{day} {outcome.replace('_', ' ')}")
+    filled = sum(1 for _, outcome, _ in taken if outcome == "filled")
+    line = f"Opening place: taken {len(taken)} of {len(window)} (filled {filled}, held {len(taken) - filled})"
+    categories = sorted({category for _, _, category in taken if category})
+    if categories:
+        line += f"; categories: {', '.join(categories)}"
+    if empty:
+        line += f"; empty: {', '.join(empty)}"
+    return line
 
 
 def _coverage_line(exposure: ReviewExposure) -> str:

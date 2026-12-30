@@ -133,10 +133,13 @@ def compute_bubble_report(
     """Sample the clock once; with ``cache_dir``, add what the review model saw versus published."""
     now = datetime.now(tz=timezone.utc)
     exposure = None
+    opening = None
     if cache_dir is not None:
+        from digest.adapters.storage.opening_log import load_opening_log
         from digest.application.review_exposure import load_review_exposure
 
         exposure = load_review_exposure(cache_dir, now=now)
+        opening = load_opening_log(cache_dir)
     return bubble.compute_bubble_report(
         feedback_store,
         source_stats,
@@ -144,4 +147,5 @@ def compute_bubble_report(
         category_map,
         now=now,
         exposure=exposure,
+        opening=opening,
     )

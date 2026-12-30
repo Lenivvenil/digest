@@ -149,7 +149,9 @@ def test_a_closer_taken_from_the_main_cards_is_decided_again(monkeypatch: pytest
     assert after == OpeningDecision("held", category="History")
 
 
-def test_preparation_closing_reuses_the_opening_over_the_remaining_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preparation_closing_reuses_the_opening_over_the_remaining_cards(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
     from digest.application.preparation import _preparation_closing
 
     result, ids = _result(SPEC)
@@ -170,9 +172,12 @@ def test_preparation_closing_reuses_the_opening_over_the_remaining_cards(monkeyp
         return OpeningDecision("filled", ids[4], "Culture", "History")
 
     monkeypatch.setattr(opening_module, "choose_opening", opening)
-    cards, decision = _preparation_closing([], result, articles, config, "cache")  # type: ignore[arg-type]
+    cards, decision = _preparation_closing([], result, articles, config, str(tmp_path))  # type: ignore[arg-type]
     assert decision is closing and calls == [frozenset({ids[1]})]
     assert [card.title for card in cards] == ["a1", "e1", "c1"]
+    from digest.adapters.storage.opening_log import load_opening_log
+
+    assert list(load_opening_log(tmp_path).values()) == [("filled", "Culture")]
 
 
 def test_partly_unreadable_history_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,3 +224,71 @@ def test_log_lines_name_the_categories(caplog: pytest.LogCaptureFixture) -> None
     assert lines == ["Opening place: filled; History replaces Engineering",
                      "Opening place: held; World already on the main cards",
                      "Opening place after closing: no_overflow"]
+
+
+# --- per-edition record for /bubble (#333 item 4) ---------------------------------------------
+
+
+def test_record_keeps_the_final_decision_per_date_and_fourteen_dates(tmp_path: Any) -> None:
+    from datetime import date, timedelta
+
+    from digest.adapters.storage.opening_log import load_opening_log, record_opening
+
+    start = date(2026, 12, 1)
+    for offset in range(16):
+        record_opening(tmp_path, start + timedelta(days=offset), "no_overflow", None)
+    record_opening(tmp_path, date(2026, 12, 16), "held", "Culture")
+    record_opening(tmp_path, date(2026, 12, 16), "filled", "History")
+    log = load_opening_log(tmp_path)
+    assert len(log) == 14 and min(log) == "2026-12-03"
+    assert log["2026-12-16"] == ("filled", "History")
+
+
+@pytest.mark.parametrize("text", ["{", '{"schema_version": 2, "entries": {}}',
+                                  '{"schema_version": 1, "entries": {"2026-12-01": {"outcome": "won"}}}'])
+def test_damaged_record_reads_as_none(tmp_path: Any, text: str) -> None:
+    from digest.adapters.storage.opening_log import load_opening_log
+
+    (tmp_path / "opening_log.json").write_text(text, encoding="utf-8")
+    assert load_opening_log(tmp_path) == {}
+
+
+def test_record_failure_never_raises(tmp_path: Any, caplog: pytest.LogCaptureFixture) -> None:
+    from digest.application.opening import record_opening_decision
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    record_opening_decision(OpeningDecision("held", category="Culture"), blocker / "cache")
+    assert "Opening place record not saved" in caplog.text
+
+
+def test_only_filled_and_held_keep_a_category(tmp_path: Any) -> None:
+    from digest.adapters.storage.opening_log import load_opening_log
+    from digest.application.opening import record_opening_decision
+
+    now = datetime(2026, 12, 31, 2, tzinfo=UTC)
+    record_opening_decision(OpeningDecision("no_overflow", category="Tech"), tmp_path, now=now)
+    assert load_opening_log(tmp_path) == {"2026-12-31": ("no_overflow", None)}
+
+
+def test_bubble_line_counts_taken_and_empty_dates() -> None:
+    from datetime import date
+
+    from digest.presentation.bubble import _opening_line
+
+    log = {"2026-12-25": ("filled", "History"), "2026-12-26": ("held", "Culture"),
+           "2026-12-27": ("no_overflow", None), "2026-12-30": ("held", "Culture"), "2026-12-18": ("filled", "Old")}
+    line = _opening_line(log, date(2026, 12, 31))
+    assert line.startswith("Opening place: taken 3 of 7 (filled 1, held 2); categories: Culture, History; empty: ")
+    assert "2026-12-27 no overflow" in line and "2026-12-31 no record" in line and "Old" not in line
+
+
+def test_bubble_report_reads_the_record_from_the_cache(tmp_path: Any) -> None:
+    from digest.adapters.storage.opening_log import record_opening
+    from digest.application.source_scoring import compute_bubble_report
+    from digest.domain.catalog.sources import SourceStateStore
+    from digest.domain.feedback.values import FeedbackStore
+
+    record_opening(tmp_path, datetime.now(UTC).date(), "filled", "History")
+    text = compute_bubble_report(FeedbackStore(), {}, SourceStateStore(), cache_dir=str(tmp_path))
+    assert "Opening place: taken 1 of 7 (filled 1, held 0); categories: History" in text
