@@ -30,7 +30,7 @@ irritator:
   queries_per_narrative: 2
   top_signals: 3
   min_signal_score: 7
-  sources: [hackernews, arxiv]
+  sources: [hackernews, arxiv]  # Also: devto; archive (opt-in leads from your own feeds of 72 hours)
 
 adaptive:
   enabled: false

@@ -42,6 +42,7 @@ from digest.irritator.documents import (
     restore_document_snapshot,
 )
 from digest.irritator.research import DocumentAcquisition
+from digest.irritator.sources.archive import ArchiveSearch
 from digest.post_delivery import (
     _delivered_input,
     _native_execution_claim,
@@ -366,7 +367,7 @@ class NativeResearch:
     async def research_evidence(
         self, result: stages.EvidenceIrritatorResult, config: Config, client: httpx.AsyncClient,
         links: tuple[DocumentLink, ...], lineage: dict[str, set[int]], budget: SourceRequestBudget,
-        cited_urls: set[str],
+        cited_urls: set[str], *, archive: ArchiveSearch | None = None,
     ) -> tuple[list[Signal], int]:
         payload = {"research_plan": asdict(result.research_plan) if result.research_plan else None,
                    "queries": [asdict(query) for query in result.queries],
@@ -377,7 +378,7 @@ class NativeResearch:
             started_at = time.monotonic()
             async with asyncio.timeout(stages.MAX_SECONDS - self.acquisition_seconds):
                 raw, discovery_only = await stages._collect_research_evidence(
-                    result, config, client, links, lineage, budget, cited_urls,
+                    result, config, client, links, lineage, budget, cited_urls, archive=archive,
                 )
             saved = {"signals": [asdict(item) for item in raw], "discovery_only": discovery_only,
                      "source_attempts": [asdict(item) for item in result.source_attempts],

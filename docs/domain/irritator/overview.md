@@ -77,6 +77,16 @@ whole prompt or provider tokens; complete oversized units are omitted with reaso
 Question-guided section selection is mechanical retrieval, not semantic proof.
 HN/DEV descriptions remain discovery leads and cannot substitute after a failed
 document read; only acquired evidence or scoped arXiv abstracts enter ranking.
+
+The opt-in `archive` source ([#304](https://github.com/Lenivvenil/digest/issues/304))
+searches the reader's own feed items of the last 72 hours in `.cache/candidate_index`
+and `candidate_sources` by shared headline and excerpt words, ranked by overlap then
+recency, at most ten per query. Items from any publisher of the narrative's cited
+evidence are excluded. It starts no HTTP request, consumes none of the nine starts
+and adds no model call. Its items are discovery leads like HN/DEV: never ranked
+themselves, readable only as the plan's single `read_query_index` document. It finds
+another view only among already subscribed feeds. The run log and each
+`source_attempts` entry give archive versus external lead counts.
 Original bodies over 3,000 characters are not added to model context. Qualifications
 outside retained excerpts remain unknown, so whole-article novelty is unverified.
 
