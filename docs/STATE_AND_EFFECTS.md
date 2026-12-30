@@ -375,7 +375,10 @@ Original-page discovery, searches and external acquisition share nine actual HTT
 starts, including redirects/address fallbacks, with at most three model calls in
 the existing 180-second stage. The 8,000-JSON-character ranking limit measures only
 the candidate array; complete oversized evidence is omitted whole. Old unexecuted
-compact policies are held unchanged before model/source work. Unbound legacy
+compact policies are held unchanged before model/source work. The opt-in local
+`archive` source reads only recent latest-state candidate records under `.cache/`,
+writes nothing and starts no HTTP request; configuring it changes the bound policy
+sources, so earlier unexecuted reservations are held. Unbound legacy
 contracts remain separate. See the [ADR0011 amendment](decisions/0011-source-anchored-investigation-queries.md#2026-10-15-question-routed-documents)
 for the implementation-under-review and semantic-acceptance boundary.
 

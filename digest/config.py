@@ -22,7 +22,9 @@ VALID_PROVIDERS = {"anthropic", "gemini", "groq", "mistral", "deepseek"}
 VALID_ROLES = {"summarize", "extract_narratives", "generate_queries", "rank_signals", "review_evidence", "fallback"}
 VALID_SUMMARY_STYLES = {"analytical", "brief", "detailed"}
 VALID_LANGUAGES = {"ru", "en"}
-VALID_SOURCES = {"hackernews", "reddit", "arxiv", "devto", "lobsters"}
+VALID_SOURCES = {"hackernews", "reddit", "arxiv", "devto", "lobsters", "archive"}
+# The local feed archive is opt-in, so configs without irritator.sources keep their search policy.
+DEFAULT_SOURCES = VALID_SOURCES - {"archive"}
 
 
 @dataclass
@@ -74,7 +76,7 @@ class IrritatorConfig:
     top_signals: int = 3
     min_signal_score: int = 5
     check_liveness: bool = False
-    sources: list[str] = field(default_factory=lambda: list(VALID_SOURCES))
+    sources: list[str] = field(default_factory=lambda: list(DEFAULT_SOURCES))
     reddit_subreddits: list[str] = field(
         default_factory=lambda: [
             "programming",
@@ -468,7 +470,7 @@ def _load_irritator(data: dict[str, Any]) -> IrritatorConfig:
         raise ValueError(
             f"irritator.min_signal_score must be between 1 and 10, got {min_signal_score}."
         )
-    raw_sources = section.get("sources", list(VALID_SOURCES))
+    raw_sources = section.get("sources", list(DEFAULT_SOURCES))
     if not isinstance(raw_sources, list):
         raise ValueError("irritator.sources must be a list.")
     for s in raw_sources:

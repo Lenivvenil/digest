@@ -38,10 +38,10 @@ def test_contract_names_scalar_types_and_every_text_limit() -> None:
 def test_plan_guidance_explains_the_single_consumable_document_route() -> None:
     for text in ('at most one external document acquisition, not one per query',
                  'sole slot before searches, even if the read is held, fails or repeats the original source',
-                 'no later document selection or fallback read from HN/DEV results',
-                 'only the declared read_query_index can supply the first eligible HN/DEV hit',
+                 'no later document selection or fallback read from HN/DEV/archive results',
+                 'only the declared read_query_index can supply the first eligible HN/DEV/archive hit',
                  'no eligible hit means no document read',
-                 'Other HN/DEV discovery results cannot enter evidence or guide another phase',
+                 'Other HN/DEV/archive discovery results cannot enter evidence or guide another phase',
                  'arxiv abstracts can separately supply scoped reported findings',
                  'including alongside a selected link',
                  'Neither a selected route nor a successful read guarantees relevant evidence or an opposing result'):

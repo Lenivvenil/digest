@@ -9,9 +9,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import time
 from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 from urllib.parse import urldefrag, urlparse
 
@@ -74,6 +77,7 @@ from digest.irritator.research import (
     valid_document_lineage,
 )
 from digest.irritator.sources import SourceUnavailableError
+from digest.irritator.sources.archive import ArchiveSearch, search_archive
 from digest.irritator.sources.arxiv import search_arxiv
 from digest.irritator.sources.devto import search_devto
 from digest.irritator.sources.hackernews import search_hackernews
@@ -86,6 +90,8 @@ from digest.source_admission import (
     request_sha256,
     route_profile,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_SOURCE_RESULTS = 10
 MAX_RANKING_CANDIDATES = 12
@@ -290,7 +296,7 @@ class DeliveredSemanticStages(Protocol):
     async def research_evidence(
         self, result: EvidenceIrritatorResult, config: Config, client: httpx.AsyncClient,
         links: tuple[DocumentLink, ...], lineage: dict[str, set[int]], budget: SourceRequestBudget,
-        cited_urls: set[str],
+        cited_urls: set[str], *, archive: ArchiveSearch | None = None,
     ) -> tuple[list[Signal], int]: ...
 
 
@@ -775,7 +781,7 @@ def eligible_delivered_result(
                 if acquisition.selection == "query" and acquisition.query_index not in candidate.query_indices:
                     return False
             elif research:
-                # HN/DEV descriptions are discovery leads, not acquired evidence.
+                # HN/DEV/archive descriptions are discovery leads, not acquired evidence.
                 if candidate.signal.source_name != "arxiv":
                     return False
                 assert result.research_plan is not None
@@ -983,6 +989,7 @@ async def _search(
     *,
     lineage: dict[str, set[int]] | None = None,
     budget: SourceRequestBudget | None = None,
+    archive: ArchiveSearch | None = None,
 ) -> list[Signal]:
     adapters = {"hackernews": search_hackernews, "arxiv": search_arxiv, "devto": search_devto}
     policy = build_search_policy(config.irritator.sources, config.irritator.queries_per_narrative)
@@ -1000,8 +1007,13 @@ async def _search(
     async def attempt(query: SearchQuery, source: str, query_index: int) -> list[Signal]:
         try:
             async with semaphore:
-                raw = (await adapters[source](query.query, config, client, before_request=admit_search)
-                       if budget is not None else await adapters[source](query.query, config, client))
+                if source == "archive":
+                    # Local cache only: no HTTP start, so the physical request budget is untouched.
+                    raw = await search_archive(query.query, config, client, archive=archive)
+                elif budget is not None:
+                    raw = await adapters[source](query.query, config, client, before_request=admit_search)
+                else:
+                    raw = await adapters[source](query.query, config, client)
             if not isinstance(raw, list):
                 raise ValueError("Source result must be a list.")
             signals = _bounded_signals(raw, source)
@@ -1056,6 +1068,13 @@ async def _search(
         result.source_request_starts = budget.requests_started
     result.source_attempts.sort(key=lambda attempt: (attempt.query, attempt.source))
     return [signal for batch in batches for signal in batch]
+
+
+def lead_counts(result: EvidenceIrritatorResult) -> dict[str, int]:
+    """Results returned by the local feed archive versus external searches, per run."""
+    archive = sum(attempt.result_count for attempt in result.source_attempts if attempt.source == "archive")
+    external = sum(attempt.result_count for attempt in result.source_attempts if attempt.source != "archive")
+    return {"archive": archive, "external": external}
 
 
 def _stage(result: EvidenceIrritatorResult, name: str, input_count: int) -> StageDiagnostic:
@@ -1209,13 +1228,15 @@ async def _acquire_research_evidence(
 async def _collect_research_evidence(
     result: EvidenceIrritatorResult, config: Config, client: httpx.AsyncClient,
     links: tuple[DocumentLink, ...], lineage: dict[str, set[int]],
-    budget: SourceRequestBudget | None, cited_urls: set[str],
+    budget: SourceRequestBudget | None, cited_urls: set[str], *, archive: ArchiveSearch | None = None,
 ) -> tuple[list[Signal], int]:
     """Existing declared source acquisition order, with one cumulative budget."""
     acquired: list[Signal] = []
     if budget is not None and result.research_plan and result.research_plan.document_ids:
         acquired = await _acquire_research_evidence(result, [], links, lineage, budget, cited_urls)
-    raw = await _search(result, config, client, lineage=lineage, budget=budget)
+    raw = await _search(result, config, client, lineage=lineage, budget=budget, archive=archive)
+    leads = lead_counts(result)
+    logger.info("Investigation leads: archive=%d external=%d", leads["archive"], leads["external"])
     if budget is not None and result.research_plan and not result.research_plan.document_ids:
         acquired = await _acquire_research_evidence(result, raw, links, lineage, budget, cited_urls)
     discovery_only = 0
@@ -1243,6 +1264,7 @@ async def _run_stages(
     delivered: DeliveredOrigin | None = None,
     research_budget: SourceRequestBudget | None = None,
     native_stages: DeliveredSemanticStages | None = None,
+    archive_cache_dir: str | Path = ".cache",
 ) -> None:
     if source_evidence is not None and admission_deadline is None:
         raise SourceAdmissionHeld("Full-source request deadline is unavailable.")
@@ -1481,15 +1503,20 @@ async def _run_stages(
     cited_urls = _cited_source_urls(evidence, narrative)
     if result.documents and result.documents[0].snapshot.final_url:
         cited_urls.add(result.documents[0].snapshot.final_url)
+    # Archive leads come only from publishers other than those the narrative was built from.
+    own = [item for item in evidence.items if item.evidence_id in narrative.evidence_ids]
+    archive = (ArchiveSearch(Path(archive_cache_dir), [item.source for item in own], datetime.now(UTC),
+                             cited_urls=[*cited_urls, *(item.url for item in own)])
+               if result.research_plan is not None else None)
     if native_stages is not None:
         if budget is None:
             raise ValueError("Native research requires its cumulative source budget.")
         raw, discovery_only = await native_stages.research_evidence(
-            result, config, client, links, lineage, budget, cited_urls,
+            result, config, client, links, lineage, budget, cited_urls, archive=archive,
         )
     else:
         raw, discovery_only = await _collect_research_evidence(
-            result, config, client, links, lineage, budget, cited_urls,
+            result, config, client, links, lineage, budget, cited_urls, archive=archive,
         )
     _finish_stage(diagnostic, len(raw))
     diagnostic.omitted_count = sum(attempt.omitted_count for attempt in result.source_attempts)
@@ -1611,6 +1638,7 @@ async def run_evidence_irritator(
     source_evidence: FullSourceEvidence | None = None,
     require_full_source: bool = False,
     delivered: DeliveredOrigin | None = None,
+    archive_cache_dir: str | Path = ".cache",
 ) -> EvidenceIrritatorResult:
     """Return diagnostics after at most three generations plus admitted source counts.
 
@@ -1673,6 +1701,7 @@ async def run_evidence_irritator(
                     admission_deadline=deadline if source_evidence is not None else None,
                     delivered=delivered,
                     research_budget=research_budget,
+                    archive_cache_dir=archive_cache_dir,
                 )
             elif source_evidence is None:
                 await _run_stages(bundle, bounded_config, client, result, execution=bounded_execution)

@@ -413,3 +413,63 @@ def write_policy(policy_sha: str, cache_dir: str | Path) -> Path:
         {"schema_version": 1, "policy_sha256": _key(policy_sha)},
         immutable=False,
     )
+
+
+def _recent_article(sha: str, cache_dir: str | Path) -> CandidateArticle:
+    """The verified source envelope of ``read_article`` with a direct field check, for bulk reads."""
+    from digest.domain.editorial.candidates import CandidateArticle
+
+    record = _read(_path(cache_dir, "candidate_sources", sha))
+    article = record.get("article")
+    names = {"title", "link", "description", "source", "category", "published", "source_url"}
+    if (set(record) != {"schema_version", "article", "sha256"} or type(record["schema_version"]) is not int
+            or record["schema_version"] != 1
+            or not isinstance(article, dict) or set(article) != names
+            or any(not isinstance(article[name], str) for name in names - {"published"})
+            or not (article["published"] is None or isinstance(article["published"], str))
+            or digest(article) != sha):
+        raise ValueError("Invalid candidate source envelope.")
+    return CandidateArticle(**article)
+
+
+def recent_occurrences(cache_dir: str | Path, since: datetime) -> tuple[list[CandidateArticle], int]:
+    """Read latest-state feed occurrences observed or published at or after ``since``.
+
+    Each occurrence's own publication time decides, or the candidate's first observation
+    when a feed gives none. Records are verified as usual; an unreadable record or
+    source is counted and skipped, never repaired. Occurrences are unique by source hash.
+    """
+    directory = _safe(Path(cache_dir) / "candidate_index")
+    if not directory.is_dir():
+        raise FileNotFoundError("Candidate archive directory is missing.")
+    occurrences: list[CandidateArticle] = []
+    seen: set[str] = set()
+    skipped = 0
+    for path in sorted(directory.glob("*.json")):
+        try:
+            record = _state_record(_key(path.stem, 32), cache_dir)
+        except (OSError, ValueError):
+            skipped += 1
+            continue
+        if record is None:
+            continue
+        observed = record["candidate"].get("first_observed_at")
+        refs = [record["article_ref"], *record["occurrence_refs"]]
+        for ref, fields in zip(refs, record["policy_fields"], strict=True):
+            stamp = fields["published"] or observed
+            try:
+                instant = datetime.fromisoformat(stamp) if isinstance(stamp, str) else None
+            except ValueError:
+                instant = None
+            if instant is None or instant.tzinfo is None or not isinstance(ref, str):
+                skipped += 1
+                continue
+            if instant < since or ref in seen:
+                continue
+            try:
+                occurrences.append(_recent_article(ref, cache_dir))
+            except (OSError, ValueError):
+                skipped += 1
+                continue
+            seen.add(ref)
+    return occurrences, skipped

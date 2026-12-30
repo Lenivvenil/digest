@@ -103,6 +103,7 @@ def _register(name: str) -> Callable[[_F], _F]:
 
 def _import_adapters() -> None:
     """Import all adapter modules so they register themselves."""
+    import digest.irritator.sources.archive  # noqa: F401
     import digest.irritator.sources.arxiv  # noqa: F401
     import digest.irritator.sources.devto  # noqa: F401
     import digest.irritator.sources.hackernews  # noqa: F401
@@ -124,7 +125,8 @@ async def search_all_sources(
     _import_adapters()
 
     outcomes = SearchDiagnostics()
-    configured = sorted(config.irritator.sources)
+    # The local feed archive needs a run's narrative context; it serves only routed research.
+    configured = sorted(source for source in config.irritator.sources if source != "archive")
     semaphore = asyncio.Semaphore(_SEMAPHORE_LIMIT)
 
     async def _run(query: SearchQuery, source_name: str) -> list[Signal]:
