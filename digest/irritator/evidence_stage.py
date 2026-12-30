@@ -1504,9 +1504,9 @@ async def _run_stages(
     if result.documents and result.documents[0].snapshot.final_url:
         cited_urls.add(result.documents[0].snapshot.final_url)
     # Archive leads come only from publishers other than those the narrative was built from.
-    archive = (ArchiveSearch(Path(archive_cache_dir), [item.source for item in evidence.items
-                                                       if item.evidence_id in narrative.evidence_ids],
-                             datetime.now(UTC))
+    own = [item for item in evidence.items if item.evidence_id in narrative.evidence_ids]
+    archive = (ArchiveSearch(Path(archive_cache_dir), [item.source for item in own], datetime.now(UTC),
+                             cited_urls=[*cited_urls, *(item.url for item in own)])
                if result.research_plan is not None else None)
     if native_stages is not None:
         if budget is None:
