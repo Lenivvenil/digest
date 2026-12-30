@@ -140,7 +140,9 @@ def test_reading_eight_thousand_records_takes_seconds(tmp_path: Path) -> None:
         rank_archive(query, entries, archive.excluded_publishers)
     elapsed = time.monotonic() - started
     assert len(entries) == sum(index % 90 <= 72 for index in range(8000))
-    assert elapsed < 5.0, elapsed
+    # About 1.6 s locally and 6.4 s on a shared CI runner (main run of 30.12). The bound catches a
+    # quadratic regression, not runner noise; the stage itself has a 180-second budget.
+    assert elapsed < 20.0, elapsed
 
 
 async def test_routed_archive_search_starts_no_request_and_counts_leads(tmp_path: Path) -> None:
