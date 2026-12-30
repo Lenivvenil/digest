@@ -194,12 +194,53 @@ def _added_quotes_are_names(text: str, matches: list[re.Match[str]], added: Coun
         body = _quote_body(match.group())
         if not added[body]:
             continue
-        if not (match.group().startswith("«") and _ADDED_NAME.fullmatch(body)
-                and len(body.split()) <= _ADDED_NAME_MAX_WORDS
-                and not _SPEECH_BEFORE.search(text[:match.start()])
-                and not _SPEECH_AFTER.match(text[match.end():])):
+        if not _is_name_quote(text, match):
             return False
     return True
+
+
+def _is_name_quote(text: str, match: re.Match[str]) -> bool:
+    body = _quote_body(match.group())
+    return bool(match.group().startswith("«") and _ADDED_NAME.fullmatch(body)
+                and len(body.split()) <= _ADDED_NAME_MAX_WORDS and not _is_speech(text, match))
+
+
+def _is_speech(text: str, match: re.Match[str]) -> bool:
+    return bool(_SPEECH_BEFORE.search(text[:match.start()]) or _SPEECH_AFTER.match(text[match.end():]))
+
+
+def _strippable(text: str, match: re.Match[str]) -> bool:
+    """Only typographic quotes standing apart from words, with no quote marks inside."""
+    literal = match.group()
+    before = text[match.start() - 1] if match.start() else " "
+    after = text[match.end()] if match.end() < len(text) else " "
+    return (not literal.startswith("`") and not any(mark in literal[1:-1] for mark in '"“”«»`')
+            and not before.isalnum() and not after.isalnum())
+
+
+def _strip_added_quotes(original: str, translated: str) -> str:
+    """Remove the marks of quotations the translation added that are neither names nor speech.
+
+    Russian typography also quotes ordinary terms, which the English text leaves bare. Taking
+    the marks off keeps the translated words and presents nothing as someone's words. A quote
+    framed as speech, one repeating a source quotation, a code span, a quote glued to a word
+    or one holding other quote marks is left for validation to refuse.
+    """
+    source = Counter(_quote_body(item) for item in _QUOTE.findall(original))
+    added = Counter(_quote_body(match.group()) for match in _QUOTE.finditer(translated)) - source
+    if not added or any(source[body] for body in added):
+        return translated
+    pieces: list[str] = []
+    end = 0
+    for match in _QUOTE.finditer(translated):
+        body = _quote_body(match.group())
+        if (not added[body] or _is_name_quote(translated, match) or _is_speech(translated, match)
+                or not _strippable(translated, match)):
+            continue
+        pieces.append(translated[end:match.start()])
+        pieces.append(body)
+        end = match.end()
+    return "".join(pieces) + translated[end:] if pieces else translated
 
 
 def protected_content_equal(
@@ -275,6 +316,7 @@ def _parse(text: str, originals: dict[str, str], target_language: str) -> dict[s
         if (not isinstance(identity, str) or identity not in originals or identity in result
                 or not isinstance(translated, str) or not translated.strip()):
             raise _TranslationValidationError("identity_or_text", "Invalid translation identity or text.")
+        translated = _strip_added_quotes(originals[identity], translated)
         changed = _protected_changes(originals[identity], translated, target_language=target_language)
         if changed:
             raise _TranslationValidationError(
