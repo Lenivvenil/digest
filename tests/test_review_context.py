@@ -105,6 +105,14 @@ PRE_328_REPLACEMENTS = (
      "If it cannot fit faithfully, omit the whole quantitative claim rather than dropping its qualifiers. "),
 )
 
+# Closing process-step wording from #127's consultation case; current text first, predecessor second.
+PRE_127_CONSULTATION = (
+    ("review, complaint, legal case or consultation is a process step, not a resolution: it does not show a "
+     "problem fixed, order restored or anyone held to account,",
+     "review, complaint or legal proceeding is a process step, not a resolution: it does not show that a "
+     "problem was fixed, order restored or anyone held to account,"),
+)
+
 PRE_327_REPLACEMENTS = (
     ("Excerpts are incomplete. Each selection reason is the published card text, not a justification: in one or two "
      "sentences of your own, say what the excerpt reports and who reports it, in the third person, not the title "
@@ -132,8 +140,8 @@ PRE_327_REPLACEMENTS = (
 
 
 def _pre_327(system: str) -> str:
-    for current, previous in PRE_328_REPLACEMENTS + PRE_327_REPLACEMENTS:
-        closing_rule = current.startswith(("Closing contract", "Choose it only", "and cannot"))
+    for current, previous in PRE_127_CONSULTATION + PRE_328_REPLACEMENTS + PRE_327_REPLACEMENTS:
+        closing_rule = current.startswith(("Closing contract", "Choose it only", "and cannot", "review, complaint"))
         if closing_rule and "Closing contract" not in system:
             continue
         assert system.count(current) == 1, current[:60]

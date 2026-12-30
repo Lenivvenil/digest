@@ -400,3 +400,12 @@ prompt and the contract path where such an item is a main card and no closer is
 chosen. They cannot show that a model declines the closer, so the semantic row of
 #127 stays open until a live or replayed packet shows it.
 
+
+## Open consultations (#127, 2026-12-28)
+
+On 2026-12-24 a closer whose source reported only two open public consultations
+was presented as community protection of waterways. The process-step list now reads
+investigation, inquiry, review, complaint, legal case or consultation, all qualified
+by "opened". A consultation that ended in an adopted rule can still count through
+enacted rights or completed protective work. The enabled prompt hash changes again,
+so earlier enabled reviews are not reused.
