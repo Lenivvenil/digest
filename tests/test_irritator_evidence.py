@@ -2408,3 +2408,24 @@ async def test_only_self_source_hits_skip_ranking_with_explicit_exclusion() -> N
     assert next(item for item in result.diagnostics if item.stage == "ranking").status == "not_run"
     assert any("repeat known cited sources" in limitation for limitation in result.limitations)
     assert "not confirmation" in result.coverage
+
+
+@pytest.mark.asyncio
+async def test_model_text_follows_the_configured_route() -> None:
+    from dataclasses import replace as _replace
+    from unittest.mock import AsyncMock as _AsyncMock
+    from unittest.mock import MagicMock as _MagicMock
+    from unittest.mock import patch as _patch
+
+    from digest.irritator.evidence_stage import StageDiagnostic, _model_text
+    from digest.llm import LLMRole
+
+    config = fixture_config()
+    config.irritator = _replace(config.irritator, route="primary")
+    diagnostic = StageDiagnostic("narrative")
+    complete = _AsyncMock(return_value=("{}", {}))
+    with _patch("digest.irritator.evidence_stage.complete", complete):
+        await _model_text(diagnostic, LLMRole.EXTRACT_NARRATIVES, "x", {}, config, execution=_MagicMock())
+    override = complete.call_args.kwargs["provider_override"]
+    assert (override.name, override.model) == (config.review.primary.provider, config.review.primary.model)
+    assert (diagnostic.provider, diagnostic.model) == (override.name, override.model)

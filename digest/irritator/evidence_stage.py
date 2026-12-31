@@ -828,7 +828,7 @@ async def _model_text(
 ) -> str:
     if execution is None:
         raise ValueError("Provider execution is unavailable on the native semantic route.")
-    model = config.review.secondary
+    model = config.irritator_model
     diagnostic.provider, diagnostic.model = model.provider, model.model
     messages = [
         {
@@ -1668,7 +1668,7 @@ async def run_evidence_irritator(
         result.diagnostics[0].status, result.diagnostics[0].error = "error", "InvalidDeadline"
         return result
     interval = (
-        request_interval(config.review.secondary.provider, config.llm.min_request_interval_seconds)
+        request_interval(config.irritator_model.provider, config.llm.min_request_interval_seconds)
         if source_evidence is not None
         else 65.0
     )

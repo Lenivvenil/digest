@@ -31,6 +31,7 @@ irritator:
   top_signals: 3
   min_signal_score: 7
   sources: [hackernews, arxiv]  # Also: devto; archive (opt-in leads from your own feeds of 72 hours)
+  route: secondary  # Review route for this stage: secondary (default) or primary (#369)
 
 adaptive:
   enabled: false

@@ -22,6 +22,7 @@ VALID_PROVIDERS = {"anthropic", "gemini", "groq", "mistral", "deepseek"}
 VALID_ROLES = {"summarize", "extract_narratives", "generate_queries", "rank_signals", "review_evidence", "fallback"}
 VALID_SUMMARY_STYLES = {"analytical", "brief", "detailed"}
 VALID_LANGUAGES = {"ru", "en"}
+IRRITATOR_ROUTES = ("secondary", "primary")
 VALID_SOURCES = {"hackernews", "reddit", "arxiv", "devto", "lobsters", "archive"}
 # The local feed archive is opt-in, so configs without irritator.sources keep their search policy.
 DEFAULT_SOURCES = VALID_SOURCES - {"archive"}
@@ -77,6 +78,9 @@ class IrritatorConfig:
     min_signal_score: int = 5
     check_liveness: bool = False
     sources: list[str] = field(default_factory=lambda: list(DEFAULT_SOURCES))
+    # Which review route the post-delivery stage uses (#369): "secondary" keeps it apart from
+    # the review's own primary model; "primary" follows the route that answers reliably.
+    route: str = "secondary"
     reddit_subreddits: list[str] = field(
         default_factory=lambda: [
             "programming",
@@ -230,6 +234,11 @@ class Config:
     discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
     closing: ClosingConfig = field(default_factory=ClosingConfig)
     synthesis: SynthesisConfig = field(default_factory=SynthesisConfig)
+
+    @property
+    def irritator_model(self) -> ReviewModelConfig:
+        """The review route the post-delivery stage uses, chosen by ``irritator.route`` (#369)."""
+        return self.review.primary if self.irritator.route == "primary" else self.review.secondary
 
     @property
     def enabled_sources(self) -> list[SourceConfig]:
@@ -487,6 +496,9 @@ def _load_irritator(data: dict[str, Any]) -> IrritatorConfig:
     if not isinstance(raw_subreddits, list):
         raise ValueError("irritator.reddit_subreddits must be a list.")
     reddit_subreddits = [str(s) for s in raw_subreddits]
+    route = section.get("route", "secondary")
+    if route not in IRRITATOR_ROUTES:
+        raise ValueError(f"irritator.route must be one of: {', '.join(IRRITATOR_ROUTES)}; got {route!r}.")
     check_liveness = section.get("check_liveness", False)
     if not isinstance(check_liveness, bool):
         raise ValueError(
@@ -502,6 +514,7 @@ def _load_irritator(data: dict[str, Any]) -> IrritatorConfig:
         check_liveness=check_liveness,
         sources=sources,
         reddit_subreddits=reddit_subreddits,
+        route=route,
     )
 
 
