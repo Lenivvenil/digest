@@ -800,3 +800,50 @@ def test_synthesis_publication_is_a_separate_strict_boolean(tmp_path: Path, enab
     setting = f"\nsynthesis: {{enabled: {str(enabled).lower()}, publish: {str(publish).lower()}}}\n"
     path = _write_config(tmp_path, textwrap.dedent(MINIMAL_CONFIG) + setting)
     assert load_config(path).synthesis == SynthesisConfig(enabled, publish)
+
+
+@pytest.mark.parametrize("route,expected", [(None, "secondary"), ("secondary", "secondary"), ("primary", "primary")])
+def test_irritator_route_picks_the_review_model(tmp_path: Path, route: str | None, expected: str) -> None:
+    line = f"\n          route: {route}" if route else ""
+    cfg_path = _write_config(
+        tmp_path,
+        f"""
+        llm:
+          providers:
+            - name: groq
+              model: llama
+              role: [fallback]
+        irritator:
+          top_signals: 3{line}
+        sources:
+          - name: Feed
+            url: https://example.com/feed
+            category: Tech
+            enabled: true
+    """,
+    )
+    config = load_config(cfg_path)
+    assert config.irritator.route == expected
+    assert config.irritator_model is getattr(config.review, expected)
+
+
+def test_irritator_route_rejects_other_values(tmp_path: Path) -> None:
+    cfg_path = _write_config(
+        tmp_path,
+        """
+        llm:
+          providers:
+            - name: groq
+              model: llama
+              role: [fallback]
+        irritator:
+          route: tie_breaker
+        sources:
+          - name: Feed
+            url: https://example.com/feed
+            category: Tech
+            enabled: true
+    """,
+    )
+    with pytest.raises(ValueError, match="irritator.route"):
+        load_config(cfg_path)

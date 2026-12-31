@@ -80,7 +80,7 @@ def _native_execution_claim(marker: Path) -> Path:
 
 def _config(path: Path) -> Config:
     config = load_config(path)
-    model = config.review.secondary
+    model = config.irritator_model
     if (model.provider, model.model) not in ALLOWED_REVIEW_MODELS:
         raise ValueError("Post-delivery model is outside the approved free-route lineup.")
     config.llm.max_retries = 0
